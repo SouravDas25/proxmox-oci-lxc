@@ -90,8 +90,7 @@ class Upgrade:
         client.wait_for_task(client.destroy(purge=cfg.purge_on_upgrade), label="Destroy")
         self.new_container_requested = True
         client.wait_for_task(client.create(self.ostemplate, self.config), label="Create")
-        client.reapply_post_create_config(self.config)
-        client.apply_env()
+        client.apply_env(self.config)
         client.apply_firewall(self.firewall)
 
         if self.was_running:

@@ -29,7 +29,7 @@ If the token was created with *Privilege Separation*, its user needs these privi
 | Privilege | Needed for |
 |-----------|------------|
 | `VM.Audit` | Reading containers and their firewall |
-| `VM.Config.Options` | Reading and setting environment variables. `generate` needs it as well: some Proxmox versions refuse to show a container's config without it |
+| `VM.Config.Options` | Reading and setting environment variables, and the container's notes. `generate` needs it as well: some Proxmox versions refuse to show a container's config without it |
 | `VM.Allocate`, `VM.Config.CPU`, `VM.Config.Disk`, `VM.Config.Memory` | Creating, replacing and destroying containers |
 | `VM.Config.Network` | Network, hostname and firewall |
 | `SDN.Use` | Connecting containers to a bridge such as `vmbr0` |
@@ -158,7 +158,7 @@ pve-oci destroy -f containers.yml --purge
 | `backup_mode` | snapshot | Pre-upgrade backup: `snapshot` (keeps running) or `stop` |
 | `health_check` | — | URL that must answer after an upgrade |
 | `health_timeout` | 300 | Seconds to wait for `health_check` |
-| `environment` | — | Key-value environment variables |
+| `environment` | — | Key-value environment variables, see [Environment variables of a container](#environment-variables-of-a-container) |
 | `firewall` | — | [Firewall](#firewall) options and rules |
 
 Top-level `defaults` section applies to all containers unless overridden.
@@ -271,6 +271,25 @@ If the URL doesn't answer with a 2xx or 3xx status in time, the old version is r
 enough time for a slow first start, and keep in mind that the restore covers the container only:
 an external database that the new version has already migrated stays migrated.
 
+### Environment variables of a container
+
+A container gets the image's own variables, and those under `environment` in the YAML file, which
+win over the image's. On an upgrade:
+
+- Variables that you changed or added on the container keep their value, also if the YAML file has
+  another one.
+- Variables that still have the old image's value get the new image's, or the one in the YAML
+  file. They are removed if the new image no longer has them.
+
+If a variable must not change with the image, such as the path of a data directory, put it in the
+YAML file.
+
+To tell the two apart, the tool records the names and hashes of the image's variables in a comment
+in the container's notes. It is only visible when you edit them; leave it there. Containers
+deployed before this record existed, or whose record was deleted, keep all their variables on the
+next upgrade. The tool then lists those that differ from the new image. If you didn't set them
+yourself, remove them from the container's environment just before the upgrade after that.
+
 ### Backup mode
 
 `backup_mode: snapshot` (default) backs up without stopping the container. Changes made to the
@@ -304,6 +323,8 @@ pve-oci rollback \
     --backup-file pve-ct-100-config-backup.json \
     --template local:vztmpl/nginx-1.0.tar.zst
 ```
+
+The environment is restored exactly as it was before that upgrade.
 
 Use `--no-start` to restore the container without starting it:
 

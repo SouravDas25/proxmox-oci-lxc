@@ -29,6 +29,7 @@ def rollback(cfg: DeployConfig, backup_file: str, old_template: str, no_start: b
 
     upid = client.create(old_template, config)
     client.wait_for_task(upid, label="Create")
+    client.reapply_post_create_config(config)
     client.apply_firewall(firewall)
 
     if was_running and not no_start:
