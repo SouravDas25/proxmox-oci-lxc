@@ -1,8 +1,11 @@
 """Proxmox VE API client wrapper for OCI container operations."""
 
+import re
+
 from proxmoxer import ProxmoxAPI
 
 from .config import DeployConfig
+from .firewall import FirewallMixin
 from .storage import StorageMixin
 from .backup import BackupMixin
 from .tasks import TaskMixin
@@ -16,7 +19,7 @@ def connect(host: str, token_id: str, token_secret: str, verify_ssl: bool) -> Pr
                       verify_ssl=verify_ssl, timeout=30)
 
 
-class PVEClient(StorageMixin, BackupMixin, TaskMixin, TemplateMixin):
+class PVEClient(StorageMixin, BackupMixin, FirewallMixin, TaskMixin, TemplateMixin):
     """Thin wrapper around proxmoxer for OCI deploy/upgrade workflow."""
 
     SKIP_KEYS = {"digest", "lxc", "status"}
@@ -108,7 +111,7 @@ class PVEClient(StorageMixin, BackupMixin, TaskMixin, TemplateMixin):
         if self.cfg.hostname:
             params["hostname"] = self.cfg.hostname
         for key, val in self.cfg.net.items():
-            params[key] = val
+            params[key] = self._net_param(val)
         for key, val in self.cfg.mp.items():
             params[key] = val
         return self.api.nodes(self.node).lxc.create(**params)
@@ -143,7 +146,7 @@ class PVEClient(StorageMixin, BackupMixin, TaskMixin, TemplateMixin):
         for k, v in config.items():
             if k in skip:
                 continue
-            params[k] = v
+            params[k] = self._net_param(v) if re.fullmatch(r"net\d+", k) else v
         params.pop("ostype", None)
         rootfs = params.get("rootfs", "")
         if rootfs:
@@ -160,6 +163,16 @@ class PVEClient(StorageMixin, BackupMixin, TaskMixin, TemplateMixin):
             storage_name = storage_vol.split(":")[0]
             params["rootfs"] = f"{storage_name}:{size}"
         return params
+
+    def _net_param(self, net: str) -> str:
+        """Turn the firewall on for a network interface, if the manifest has one.
+
+        Proxmox ignores all rules on interfaces without firewall=1. An interface
+        that says firewall=0 is left out on purpose.
+        """
+        if self.firewall_enabled() and "firewall=" not in net:
+            return f"{net},firewall=1"
+        return net
 
     def reapply_post_create_config(self, config: dict):
         """Re-apply env vars that get overwritten by OCI image defaults during create."""

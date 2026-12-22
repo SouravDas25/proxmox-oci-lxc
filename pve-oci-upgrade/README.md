@@ -17,8 +17,33 @@ This installs the `pve-oci` command globally. You can also run it directly with 
 ## Setup
 
 Create an API token in Proxmox: Datacenter → Permissions → API Tokens.
-The token needs `VM.Allocate`, `VM.Audit`, `Datastore.AllocateTemplate`, `Datastore.Allocate` privileges,
-plus `Sys.Audit` and `Sys.Modify` on `/` (required for pulling OCI images and vzdump backups).
+Then create a role with the privileges below and give it to the token, on the Proxmox host:
+
+```bash
+pveum role add OciDeploy --privs "VM.Allocate VM.Audit VM.Backup VM.PowerMgmt VM.Config.CPU VM.Config.Disk VM.Config.Memory VM.Config.Network VM.Config.Options Datastore.Allocate Datastore.AllocateSpace Datastore.AllocateTemplate SDN.Use Sys.AccessNetwork Sys.Audit"
+pveum acl modify / --tokens 'user@pam!mytoken' --roles OciDeploy
+```
+
+If the token was created with *Privilege Separation*, its user needs these privileges too.
+
+| Privilege | Needed for |
+|-----------|------------|
+| `VM.Audit` | Reading containers and their firewall |
+| `VM.Config.Options` | Reading and setting environment variables. `generate` needs it as well: some Proxmox versions refuse to show a container's config without it |
+| `VM.Allocate`, `VM.Config.CPU`, `VM.Config.Disk`, `VM.Config.Memory` | Creating, replacing and destroying containers |
+| `VM.Config.Network` | Network, hostname and firewall |
+| `SDN.Use` | Connecting containers to a bridge such as `vmbr0` |
+| `VM.PowerMgmt` | Starting and stopping containers |
+| `VM.Backup` | The backup before an upgrade |
+| `Datastore.AllocateSpace` | Container disks and backups |
+| `Datastore.AllocateTemplate`, `Datastore.Allocate` | Storing the pulled image, and deleting it afterwards |
+| `Sys.AccessNetwork` | Pulling images from a registry |
+| `Sys.Audit` | Checking whether the datacenter firewall is on |
+| `Sys.Modify` | Only for `privileged: true` |
+
+`generate` alone needs just `VM.Audit` and `VM.Config.Options`. If you grant the `VM.*` privileges
+more narrowly than on `/`, use `/vms` or a pool. Proxmox deletes the permissions on a single
+container (`/vms/100`) when an upgrade replaces it.
 
 ## Authentication
 
@@ -125,6 +150,7 @@ pve-oci destroy -f containers.yml --purge
 | `rootfs_size` | 8 | Root disk size in GB |
 | `storage` | — | Template storage |
 | `rootfs_storage` | — | Container rootfs storage |
+| `backup_storage` | `storage` | Storage for the backup before an upgrade |
 | `net` | — | List of network configs |
 | `mp` | — | List of mount points |
 | `privileged` | false | Run as privileged container |
@@ -133,11 +159,49 @@ pve-oci destroy -f containers.yml --purge
 | `health_check` | — | URL that must answer after an upgrade |
 | `health_timeout` | 300 | Seconds to wait for `health_check` |
 | `environment` | — | Key-value environment variables |
+| `firewall` | — | [Firewall](#firewall) options and rules |
 
 Top-level `defaults` section applies to all containers unless overridden.
 Optional `auth` section can set `profile`, `host`, and `node`.
 
 See `examples/containers.yml` for a full example.
+
+### Firewall
+
+```yaml
+containers:
+  - vmid: 100
+    image: docker.io/library/nginx:latest
+    net:
+      - name=eth0,bridge=vmbr0,ip=dhcp
+    firewall:
+      options:
+        policy_in: DROP
+        dhcp: true
+      rules:
+        - {type: in, action: ACCEPT, proto: tcp, dport: "80,443"}
+        - {type: in, action: ACCEPT, macro: SSH, source: 192.168.1.0/24, comment: LAN only}
+        - {type: group, action: my-security-group}
+```
+
+The firewall is in place before the container starts for the first time. The names and values are
+those of Proxmox:
+
+- **Options:** `enable`, `policy_in`, `policy_out`, `dhcp`, `ndp`, `radv`, `macfilter`, `ipfilter`,
+  `log_level_in`, `log_level_out`
+- **Rules:** `type` (`in`, `out` or `group`) and `action` are required. Optional: `enable`, `macro`,
+  `proto`, `source`, `sport`, `dest`, `dport`, `icmp-type`, `iface`, `log`, `comment`
+
+Good to know:
+
+- **The datacenter firewall has to be on**, under Datacenter → Firewall → Options. It is off in a new
+  Proxmox installation, and then no rule has any effect. `apply` warns about it.
+- A `firewall` section enables the firewall, and each rule in it, unless it says `enable: false`.
+  It also adds `firewall=1` to the container's network interfaces, except those with `firewall=0`.
+- Proxmox applies the first rule that matches, from top to bottom.
+- On an upgrade, the options and rules in the YAML file replace those of the container. Without a
+  `firewall` section, the container keeps the firewall it has.
+- Put port ranges in quotes: `dport: "20:21"`. Without them YAML reads some ranges as a single number.
 
 ## CLI Usage (single container)
 
@@ -167,7 +231,7 @@ On upgrade, the tool:
 1. Saves the existing config to `pve-ct-<vmid>-config-backup.json`
 2. Creates a vzdump backup **while the old version is still running**
 3. Stops and removes the old container
-4. Recreates it with the new image and the saved config, environment included
+4. Recreates it with the new image and the saved config, environment and firewall included
 5. Starts it, and checks that it stays up and passes the health check, if there is one
 6. Deletes the backup
 
@@ -264,8 +328,9 @@ the tool prints the `rm /etc/pve/lxc/<vmid>.conf` command to run on the node.
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--storage` | interactive | Storage for OCI image / templates / vzdump backups |
+| `--storage` | interactive | Storage for OCI image / templates |
 | `--rootfs-storage` | interactive | Storage for container rootfs |
+| `--backup-storage` | same as `--storage` | Storage for the backup before an upgrade |
 | `--hostname` | image name | Container hostname |
 | `--memory` | 512 | Memory in MB |
 | `--swap` | 256 | Swap in MB |

@@ -25,12 +25,15 @@ class BackupMixin:
         """
         log = self.api.nodes(self.node).tasks(upid).log.get(limit=1000)
         for line in log:
-            match = re.search(r"creating vzdump archive '(?:.*/)?([^/']+)'", line.get("t", ""))
+            # A file path, or "ct/<vmid>/<time>" on a Proxmox Backup Server
+            match = re.search(r"creating .*archive '([^']+)'", line.get("t", ""))
             if match:
-                volid = f"{storage}:backup/{match.group(1)}"
                 backups = self.api.nodes(self.node).storage(storage).content.get(
                     content="backup", vmid=self.cfg.vmid)
-                return volid if any(b.get("volid") == volid for b in backups) else None
+                for volid in (b.get("volid", "") for b in backups):
+                    if f"/{match.group(1)}".endswith("/" + volid.partition(":backup/")[2]):
+                        return volid
+                return None
         return None
 
     def restore_backup(self, backup_volid: str, storage: str) -> str:

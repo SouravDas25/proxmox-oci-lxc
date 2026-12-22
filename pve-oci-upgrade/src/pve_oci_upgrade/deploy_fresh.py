@@ -13,7 +13,13 @@ def deploy_fresh(client: PVEClient, cfg: DeployConfig, ostemplate: str):
 
     print(f"\n[2] Container {cfg.vmid} does not exist — creating fresh ...")
     client.wait_for_task(client.create_fresh(ostemplate), label="Create")
-    client.apply_env()
+    try:
+        client.apply_env()
+        client.apply_firewall()
+    except Exception:
+        print(f"  Container {cfg.vmid} was created but not started. Before you try again, remove it "
+              f"with 'pve-oci destroy --vmid {cfg.vmid}'.")
+        raise
 
     # Started only now, so the first boot already has its environment variables.
     if cfg.start_after_create:

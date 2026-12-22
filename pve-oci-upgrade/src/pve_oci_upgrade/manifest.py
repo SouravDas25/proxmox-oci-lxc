@@ -31,6 +31,7 @@ class ContainerSpec:
     rootfs_size: str = "8"
     storage: str | None = None
     rootfs_storage: str | None = None
+    backup_storage: str | None = None
     net: list[str] = field(default_factory=list)
     mp: list[str] = field(default_factory=list)
     privileged: bool = False
@@ -39,6 +40,7 @@ class ContainerSpec:
     backup_mode: str = DeployConfig.backup_mode
     health_check: str | None = None
     health_timeout: int = DeployConfig.health_timeout
+    firewall: dict[str, Any] | None = None
 
 
 @dataclass
@@ -96,6 +98,7 @@ def load_manifest(path: str) -> DeploymentManifest:
             rootfs_size=str(merged.get("rootfs_size", "8")),
             storage=merged.get("storage"),
             rootfs_storage=merged.get("rootfs_storage"),
+            backup_storage=merged.get("backup_storage"),
             net=merged.get("net") or [],
             mp=merged.get("mp") or [],
             privileged=bool(merged.get("privileged", False)),
@@ -104,6 +107,7 @@ def load_manifest(path: str) -> DeploymentManifest:
             backup_mode=merged.get("backup_mode", DeployConfig.backup_mode),
             health_check=merged.get("health_check"),
             health_timeout=int(merged.get("health_timeout", DeployConfig.health_timeout)),
+            firewall=merged.get("firewall"),
         ))
 
     return DeploymentManifest(auth=auth, defaults=defaults, containers=containers)
@@ -138,6 +142,7 @@ def container_spec_to_deploy_config(
         node=node,
         storage=spec.storage,
         rootfs_storage=spec.rootfs_storage,
+        backup_storage=spec.backup_storage,
         verify_ssl=verify_ssl,
         poll_timeout=poll_timeout,
         backup_timeout=backup_timeout,
@@ -154,4 +159,5 @@ def container_spec_to_deploy_config(
         unprivileged=not spec.privileged,
         purge_on_upgrade=spec.purge_on_upgrade,
         env=env,
+        firewall=spec.firewall,
     )

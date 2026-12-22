@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 import yaml
 
+from .firewall import read_firewall
 from .manifest import AuthConfig, ContainerSpec, DeploymentManifest
 
 
@@ -64,6 +65,17 @@ def extract_container_spec(config: dict, vmid: int) -> ContainerSpec:
     )
 
 
+def extract_firewall(firewall: dict, vmid: int) -> dict | None:
+    """Convert a container's firewall config into the manifest's firewall section."""
+    if firewall["aliases"] or firewall["ipsets"]:
+        print(f"  NOTE: the firewall aliases and IP sets of container {vmid} are not exported.")
+    if not firewall["options"] and not firewall["rules"]:
+        return None
+    # Off by default in Proxmox, but on by default in the manifest
+    options = {"enable": 0, **firewall["options"]}
+    return {"options": options, "rules": firewall["rules"]}
+
+
 def generate_yaml(
     api,
     node: str | None,
@@ -80,8 +92,10 @@ def generate_yaml(
             ct_vmid = int(ct["vmid"])
             if vmids and ct_vmid not in vmids:
                 continue
-            config = api.nodes(node_name).lxc(ct_vmid).config.get()
-            containers.append(extract_container_spec(config, ct_vmid))
+            container = api.nodes(node_name).lxc(ct_vmid)
+            spec = extract_container_spec(container.config.get(), ct_vmid)
+            spec.firewall = extract_firewall(read_firewall(container), ct_vmid)
+            containers.append(spec)
 
     return DeploymentManifest(
         auth=AuthConfig(),
@@ -113,6 +127,8 @@ def manifest_to_yaml(manifest: DeploymentManifest) -> str:
             entry["privileged"] = True
         if spec.environment:
             entry["environment"] = spec.environment
+        if spec.firewall:
+            entry["firewall"] = spec.firewall
         containers_list.append(entry)
 
     data["containers"] = containers_list
