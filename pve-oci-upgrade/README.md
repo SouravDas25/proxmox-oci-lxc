@@ -20,8 +20,8 @@ Create an API token in Proxmox: Datacenter → Permissions → API Tokens.
 Then create a role with the privileges below and give it to the token, on the Proxmox host:
 
 ```bash
-pveum role add PVEOci --privs "VM.Allocate VM.Audit VM.Backup VM.PowerMgmt VM.Config.CPU VM.Config.Disk VM.Config.Memory VM.Config.Network VM.Config.Options Datastore.Allocate Datastore.AllocateSpace Datastore.AllocateTemplate SDN.Use Sys.AccessNetwork Sys.Audit"
-pveum acl modify / --tokens 'user@pam!mytoken' --roles PVEOci
+pveum role add OciDeploy --privs "VM.Allocate VM.Audit VM.Backup VM.PowerMgmt VM.Config.CPU VM.Config.Disk VM.Config.Memory VM.Config.Network VM.Config.Options Datastore.Allocate Datastore.AllocateSpace Datastore.AllocateTemplate SDN.Use Sys.AccessNetwork Sys.Audit"
+pveum acl modify / --tokens 'user@pam!mytoken' --roles OciDeploy
 ```
 
 If the token was created with *Privilege Separation*, its user needs these privileges too.
