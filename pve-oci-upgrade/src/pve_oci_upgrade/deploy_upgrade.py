@@ -64,7 +64,13 @@ class Upgrade:
     def _back_up(self):
         print(f"\n[3] Creating backup (the container keeps its current state until this is done) ...")
         upid = self.client.vzdump_backup(storage=self.cfg.storage, mode=self.cfg.backup_mode)
-        self.client.wait_for_task(upid, label="Backup", timeout=self.cfg.backup_timeout)
+        try:
+            self.client.wait_for_task(upid, label="Backup", timeout=self.cfg.backup_timeout)
+        except BaseException:  # also Ctrl-C and SIGTERM
+            if self.client.unfinished_task:
+                print("  Not upgrading. Proxmox finishes the backup by itself; the container is "
+                      "locked until then.")
+            raise
         self.backup_volid = self.client.backup_from_task(upid, self.cfg.storage)
         if not self.backup_volid:
             raise RuntimeError(
@@ -94,6 +100,7 @@ class Upgrade:
         """Put the old container back into the state it was in before the upgrade."""
         client, cfg = self.client, self.cfg
         try:
+            client.wait_for_unfinished_task(timeout=cfg.backup_timeout)
             if self.old_container_removed:
                 print(f"  Restoring the old container from {self.backup_volid} ...")
                 if self.new_container_requested and client.container_exists():
@@ -105,6 +112,7 @@ class Upgrade:
                 upid = client.restore_backup(self.backup_volid, storage=self._rootfs_storage())
                 client.wait_for_task(upid, label="Restore", timeout=cfg.backup_timeout)
                 client.reapply_post_create_config(self.config)
+                self._report_lost_options()
             if self.was_running and not client.is_running():
                 client.wait_for_task(client.start(), label="Start (old version)")
             print(f"  The old version is back. Its backup is kept: {self.backup_volid}")
@@ -116,6 +124,18 @@ class Upgrade:
                   f"--storage {self._rootfs_storage()} --force --start")
             if not isinstance(error, Exception):
                 raise  # cancelled: stop here instead of going on to the next container
+
+    def _report_lost_options(self):
+        """Proxmox only lets root@pam itself restore raw lxc.* options, not an API token."""
+        restored = self.client.get_config().get("lxc", [])
+        lost = [f"{key}: {value}" for key, value in self.config.get("lxc", [])
+                if [key, value] not in restored and not key.startswith("lxc.environment")]
+        if lost:
+            print("  NOTE: Proxmox could not restore these options. The next upgrade sets them again.")
+            print(f"  If the old version needs them, add them to /etc/pve/lxc/{self.cfg.vmid}.conf "
+                  f"and restart it:")
+            for line in lost:
+                print(f"    {line}")
 
     def _rootfs_storage(self) -> str:
         return self.config["rootfs"].split(":")[0]

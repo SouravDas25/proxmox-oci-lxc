@@ -172,12 +172,23 @@ On upgrade, the tool:
 6. Deletes the backup
 
 **A failed upgrade leaves the old version running.** If the backup fails or takes too long,
-nothing has been touched. If a later step fails, or the job is cancelled, the old container is
-started again or restored from the backup, and the command exits with an error. The backup is
-kept, and if the restore fails too, the tool prints the command to restore it by hand.
+nothing has been touched; a slow backup is left to finish by itself. If a later step fails, or
+the job is cancelled, the old container is started again or restored from the backup, and the
+command exits with an error. The backup is kept, and if the restore fails too, the tool prints
+the command to restore it by hand.
 
 A container that was stopped before the upgrade is left stopped. The new version has not been
 tried in that case, so its backup is kept.
+
+Expect a pause of a few seconds while the backup takes its snapshot, and then a downtime of
+under a minute, or about two minutes if the old version has to be restored. That is for a small
+container; it depends on your storage.
+
+Proxmox limits what an API token may restore:
+
+- Containers with **bind mounts** can't be restored by the tool. It prints the command to run as root.
+- Raw `lxc.*` options (`lxc.init.cwd`, `lxc.signal.halt`) are dropped. The tool lists them, so you
+  can add them back if the old version needs them. The next successful upgrade sets them again.
 
 ### Health check
 
