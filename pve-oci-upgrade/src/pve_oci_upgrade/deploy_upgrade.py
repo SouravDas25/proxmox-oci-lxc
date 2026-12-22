@@ -33,6 +33,7 @@ class Upgrade:
         self.was_running = client.is_running()
         self.backup_volid: str | None = None
         self.old_container_removed = False
+        self.new_container_requested = False
 
     def run(self):
         print(f"\n[2] Container {self.cfg.vmid} exists — upgrading ...")
@@ -79,6 +80,7 @@ class Upgrade:
             client.wait_for_task(client.stop(), label="Stop")
         self.old_container_removed = True  # from the request on: it may be half gone
         client.wait_for_task(client.destroy(purge=cfg.purge_on_upgrade), label="Destroy")
+        self.new_container_requested = True
         client.wait_for_task(client.create(self.ostemplate, self.config), label="Create")
         client.reapply_post_create_config(self.config)
         client.apply_env()
@@ -94,8 +96,12 @@ class Upgrade:
         try:
             if self.old_container_removed:
                 print(f"  Restoring the old container from {self.backup_volid} ...")
-                if client.container_exists() and client.is_running():
-                    client.wait_for_task(client.stop(), label="Stop (new version)")
+                if self.new_container_requested and client.container_exists():
+                    # Removed first: its firewall must not stay behind, and Proxmox refuses
+                    # to restore a backup over a container other than the one it is from.
+                    if client.is_running():
+                        client.wait_for_task(client.stop(), label="Stop (new version)")
+                    client.wait_for_task(client.destroy(), label="Destroy (new version)")
                 upid = client.restore_backup(self.backup_volid, storage=self._rootfs_storage())
                 client.wait_for_task(upid, label="Restore", timeout=cfg.backup_timeout)
                 client.reapply_post_create_config(self.config)

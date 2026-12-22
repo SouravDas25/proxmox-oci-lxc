@@ -20,7 +20,7 @@ class PVEClient(StorageMixin, BackupMixin, TaskMixin, TemplateMixin):
     """Thin wrapper around proxmoxer for OCI deploy/upgrade workflow."""
 
     SKIP_KEYS = {"digest", "lxc", "status"}
-    READONLY_KEYS = {"lock"}
+    READONLY_KEYS = {"lock", "meta"}
     POST_CREATE_KEYS = {"env"}
 
     def __init__(self, cfg: DeployConfig):
