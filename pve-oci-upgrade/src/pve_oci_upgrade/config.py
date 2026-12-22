@@ -3,6 +3,10 @@
 from dataclasses import dataclass, field
 
 
+# How the pre-upgrade backup treats a running container (vzdump modes)
+BACKUP_MODES = ("snapshot", "stop")
+
+
 @dataclass
 class DeployConfig:
     host: str
@@ -16,7 +20,12 @@ class DeployConfig:
     verify_ssl: bool = False
     backup_config: bool = True
     poll_interval: int = 2
-    poll_timeout: int = 300
+    poll_timeout: int = 300  # seconds per ordinary step
+    # Upgrade safety
+    backup_timeout: int = 1800  # backups and restores: minutes on slow storage
+    backup_mode: str = "snapshot"
+    health_check: str | None = None  # URL that must answer after an upgrade
+    health_timeout: int = 300
     # Create-specific defaults (used only for fresh deploys)
     hostname: str | None = None
     memory: int = 512

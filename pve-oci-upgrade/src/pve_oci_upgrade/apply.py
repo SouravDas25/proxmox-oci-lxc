@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 
+from .client import connect
 from .config import DeployConfig
 from .deploy import deploy
 from .destroy import destroy_container
@@ -18,7 +19,8 @@ def apply_manifest(
     token_secret: str,
     node: str | None,
     verify_ssl: bool,
-    poll_timeout: int = 300,
+    poll_timeout: int = DeployConfig.poll_timeout,
+    backup_timeout: int = DeployConfig.backup_timeout,
 ):
     """Deploy/upgrade all containers in a manifest sequentially."""
     errors = validate_manifest(manifest)
@@ -33,14 +35,7 @@ def apply_manifest(
         return
 
     # Validate storage against Proxmox before deploying
-    from proxmoxer import ProxmoxAPI
-    api = ProxmoxAPI(
-        host,
-        user=token_id.split("!")[0],
-        token_name=token_id.split("!")[1],
-        token_value=token_secret,
-        verify_ssl=verify_ssl,
-    )
+    api = connect(host, token_id, token_secret, verify_ssl)
     target_node = node or api.nodes.get()[0]["node"]
     storage_errors = validate_storage(api, target_node, manifest)
     if storage_errors:
@@ -58,6 +53,7 @@ def apply_manifest(
         try:
             cfg = container_spec_to_deploy_config(
                 spec, host, token_id, token_secret, node, verify_ssl, poll_timeout,
+                backup_timeout,
             )
             # deploy() handles fresh vs upgrade internally
             deploy(cfg)

@@ -1,33 +1,46 @@
 """Vzdump backup and restore utilities."""
 
+import re
+
 
 class BackupMixin:
     """Mixin providing backup-related methods for PVEClient."""
 
-    def vzdump_backup(self, storage: str) -> str:
-        """Create a vzdump backup of the container. Returns UPID."""
-        print(f"  Creating vzdump backup of container {self.cfg.vmid} on '{storage}' ...")
+    def vzdump_backup(self, storage: str, mode: str = "snapshot") -> str:
+        """Create a vzdump backup of the container. Returns UPID.
+
+        "snapshot" backs up a running container without stopping it; Proxmox
+        falls back to a short suspend on storages that have no snapshots.
+        """
+        print(f"  Backing up container {self.cfg.vmid} to '{storage}' ({mode} mode) ...")
         return self.api.nodes(self.node).vzdump.create(
-            vmid=self.cfg.vmid, mode="stop", compress="zstd", storage=storage)
+            vmid=self.cfg.vmid, mode=mode, compress="zstd", storage=storage,
+            remove=0)  # or the storage's retention would delete the user's own backups
 
-    def find_latest_backup(self, storage: str) -> str | None:
-        """Find the most recent vzdump backup for this VMID on the given storage."""
-        try:
-            contents = self.api.nodes(self.node).storage(storage).content.get(
-                content="backup", vmid=self.cfg.vmid)
-            if not contents:
-                return None
-            contents.sort(key=lambda x: x.get("ctime", 0), reverse=True)
-            return contents[0].get("volid")
-        except Exception as e:
-            print(f"  Warning: could not list backups: {e}")
-            return None
+    def backup_from_task(self, upid: str, storage: str) -> str | None:
+        """Return the volid of the backup that a finished vzdump task created.
 
-    def restore_backup(self, backup_volid: str) -> str:
-        """Restore a container from a vzdump backup. Returns UPID."""
-        print(f"  Restoring container {self.cfg.vmid} from {backup_volid} ...")
+        Taken from the task's own log: the newest backup of the container could
+        be another one, such as last night's scheduled backup.
+        """
+        log = self.api.nodes(self.node).tasks(upid).log.get(limit=1000)
+        for line in log:
+            match = re.search(r"creating vzdump archive '(?:.*/)?([^/']+)'", line.get("t", ""))
+            if match:
+                volid = f"{storage}:backup/{match.group(1)}"
+                backups = self.api.nodes(self.node).storage(storage).content.get(
+                    content="backup", vmid=self.cfg.vmid)
+                return volid if any(b.get("volid") == volid for b in backups) else None
+        return None
+
+    def restore_backup(self, backup_volid: str, storage: str) -> str:
+        """Restore a container from a vzdump backup, replacing what is there. Returns UPID.
+
+        `storage` is where its disks go. Without it Proxmox uses "local", which
+        often can't hold container disks.
+        """
         return self.api.nodes(self.node).lxc.create(
-            vmid=self.cfg.vmid, ostemplate=backup_volid, restore=1)
+            vmid=self.cfg.vmid, ostemplate=backup_volid, storage=storage, restore=1, force=1)
 
     def delete_backup(self, backup_volid: str):
         """Delete a vzdump backup file from storage."""

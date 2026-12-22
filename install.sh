@@ -69,11 +69,6 @@ if ! "$PYTHON" -m pip --version &>/dev/null; then
     }
 fi
 
-if "$PYTHON" -m pip show pve-oci-upgrade &>/dev/null; then
-    log "Uninstalling existing pve-oci-upgrade..."
-    "$PYTHON" -m pip uninstall -y pve-oci-upgrade --quiet
-fi
-
 log "Upgrading pip and build tools..."
 "$PYTHON" -m pip install --upgrade pip setuptools wheel --quiet
 
@@ -85,9 +80,8 @@ fi
 log "Installing runtime dependencies..."
 "$PYTHON" -m pip install -r "$PKG_DIR/requirements.txt" --quiet
 
-# pyyaml is listed in pyproject.toml but not requirements.txt; ensure it's installed
-"$PYTHON" -m pip install pyyaml --quiet
-
+# pip replaces an installed version only once the new one is built, so if anything
+# here fails (no network, for example), the version that was there keeps working.
 if [[ "$MODE" == "editable" ]]; then
     log "Installing package in editable mode: $PKG_DIR"
     "$PYTHON" -m pip install -e "$PKG_DIR" --quiet

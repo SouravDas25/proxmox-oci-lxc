@@ -1,32 +1,31 @@
 """Proxmox VE API client wrapper for OCI container operations."""
 
-import time
-
 from proxmoxer import ProxmoxAPI
 
 from .config import DeployConfig
 from .storage import StorageMixin
 from .backup import BackupMixin
+from .tasks import TaskMixin
 from .template import TemplateMixin
 
 
-class PVEClient(StorageMixin, BackupMixin, TemplateMixin):
+def connect(host: str, token_id: str, token_secret: str, verify_ssl: bool) -> ProxmoxAPI:
+    """Open an API connection with an API token (user@realm!tokenname)."""
+    user, token_name = token_id.split("!", 1)
+    return ProxmoxAPI(host, user=user, token_name=token_name, token_value=token_secret,
+                      verify_ssl=verify_ssl, timeout=30)
+
+
+class PVEClient(StorageMixin, BackupMixin, TaskMixin, TemplateMixin):
     """Thin wrapper around proxmoxer for OCI deploy/upgrade workflow."""
 
     SKIP_KEYS = {"digest", "lxc", "status"}
-    READONLY_KEYS = {"lock"}
+    READONLY_KEYS = {"lock", "meta"}
     POST_CREATE_KEYS = {"env"}
 
     def __init__(self, cfg: DeployConfig):
         self.cfg = cfg
-        self.api = ProxmoxAPI(
-            cfg.host,
-            user=cfg.token_id.split("!")[0],
-            token_name=cfg.token_id.split("!")[1],
-            token_value=cfg.token_secret,
-            verify_ssl=cfg.verify_ssl,
-            timeout=30,
-        )
+        self.api = connect(cfg.host, cfg.token_id, cfg.token_secret, cfg.verify_ssl)
         self.node = cfg.node or self._detect_node()
 
     def _detect_node(self) -> str:
@@ -73,6 +72,9 @@ class PVEClient(StorageMixin, BackupMixin, TemplateMixin):
     def get_status(self) -> dict:
         return self.api.nodes(self.node).lxc(self.cfg.vmid).status.current.get()
 
+    def is_running(self) -> bool:
+        return self.get_status().get("status") == "running"
+
     def stop(self) -> str:
         print(f"  Stopping container {self.cfg.vmid} ...")
         return self.api.nodes(self.node).lxc(self.cfg.vmid).status.shutdown.post(
@@ -95,14 +97,13 @@ class PVEClient(StorageMixin, BackupMixin, TemplateMixin):
         return self.api.nodes(self.node).lxc.create(**params)
 
     def create_fresh(self, ostemplate: str) -> str:
-        """Create a brand new container from CLI-provided settings."""
+        """Create a brand new container from CLI-provided settings, without starting it."""
         print(f"  Creating new container {self.cfg.vmid} from {ostemplate} ...")
         params = {
             "vmid": self.cfg.vmid, "ostemplate": ostemplate,
             "memory": self.cfg.memory, "swap": self.cfg.swap, "cores": self.cfg.cores,
             "rootfs": f"{self.cfg.rootfs_storage}:{self.cfg.rootfs_size}",
             "unprivileged": int(self.cfg.unprivileged),
-            "start": int(self.cfg.start_after_create),
         }
         if self.cfg.hostname:
             params["hostname"] = self.cfg.hostname
@@ -135,25 +136,6 @@ class PVEClient(StorageMixin, BackupMixin, TemplateMixin):
                 env_dict.setdefault(k, v)  # only add if not already on the container
         merged = "\0".join(f"{k}={v}" for k, v in env_dict.items())
         self.api.nodes(self.node).lxc(self.cfg.vmid).config.put(env=merged)
-
-    def wait_for_task(self, upid: str, label: str = "task"):
-        """Poll a Proxmox task until it completes or times out."""
-        elapsed = 0
-        while elapsed < self.cfg.poll_timeout:
-            task = self.api.nodes(self.node).tasks(upid).status.get()
-            status = task.get("status", "unknown")
-            if status == "stopped":
-                exitstatus = task.get("exitstatus", "")
-                if exitstatus == "OK" or exitstatus.startswith("WARNINGS"):
-                    if exitstatus.startswith("WARNINGS"):
-                        print(f"  {label} completed with warnings: {exitstatus}")
-                    else:
-                        print(f"  {label} completed OK.")
-                    return
-                raise RuntimeError(f"{label} failed: {exitstatus}")
-            time.sleep(self.cfg.poll_interval)
-            elapsed += self.cfg.poll_interval
-        raise TimeoutError(f"{label} timed out after {self.cfg.poll_timeout}s")
 
     def _config_to_create_params(self, config: dict) -> dict:
         params = {}

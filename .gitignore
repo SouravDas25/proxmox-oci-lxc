@@ -218,3 +218,6 @@ __marimo__/
 .streamlit/secrets.toml
 
 specs
+
+# Written by pve-oci on every upgrade; contains the container's environment
+pve-ct-*-config-backup.json
