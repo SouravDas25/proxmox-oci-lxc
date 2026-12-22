@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .config import BACKUP_MODES
 from .manifest import DeploymentManifest
 
 
@@ -30,6 +31,14 @@ def validate_manifest(manifest: DeploymentManifest) -> list[str]:
             errors.append(f"Container at index {i}: 'swap' must be a non-negative integer, got '{c.swap}'")
         if not isinstance(c.cores, int) or c.cores <= 0:
             errors.append(f"Container at index {i}: 'cores' must be a positive integer, got '{c.cores}'")
+
+        if c.backup_mode not in BACKUP_MODES:
+            errors.append(
+                f"Container at index {i}: 'backup_mode' must be one of {', '.join(BACKUP_MODES)}, "
+                f"got '{c.backup_mode}'")
+        if c.health_check and not str(c.health_check).startswith(("http://", "https://")):
+            errors.append(
+                f"Container at index {i}: 'health_check' must be an http(s) URL, got '{c.health_check}'")
 
         # Duplicate VMID detection
         if c.vmid in seen_vmids:

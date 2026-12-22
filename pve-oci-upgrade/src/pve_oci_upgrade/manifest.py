@@ -36,6 +36,9 @@ class ContainerSpec:
     privileged: bool = False
     purge_on_upgrade: bool = False
     environment: dict[str, str] = field(default_factory=dict)
+    backup_mode: str = DeployConfig.backup_mode
+    health_check: str | None = None
+    health_timeout: int = DeployConfig.health_timeout
 
 
 @dataclass
@@ -98,6 +101,9 @@ def load_manifest(path: str) -> DeploymentManifest:
             privileged=bool(merged.get("privileged", False)),
             purge_on_upgrade=bool(merged.get("purge_on_upgrade", False)),
             environment=merged.get("environment") or {},
+            backup_mode=merged.get("backup_mode", DeployConfig.backup_mode),
+            health_check=merged.get("health_check"),
+            health_timeout=int(merged.get("health_timeout", DeployConfig.health_timeout)),
         ))
 
     return DeploymentManifest(auth=auth, defaults=defaults, containers=containers)
@@ -115,7 +121,8 @@ def container_spec_to_deploy_config(
     token_secret: str,
     node: str | None,
     verify_ssl: bool,
-    poll_timeout: int = 300,
+    poll_timeout: int = DeployConfig.poll_timeout,
+    backup_timeout: int = DeployConfig.backup_timeout,
 ) -> DeployConfig:
     """Convert a ContainerSpec + auth into a DeployConfig for the existing deploy pipeline."""
     net = {f"net{i}": v for i, v in enumerate(spec.net)}
@@ -133,6 +140,10 @@ def container_spec_to_deploy_config(
         rootfs_storage=spec.rootfs_storage,
         verify_ssl=verify_ssl,
         poll_timeout=poll_timeout,
+        backup_timeout=backup_timeout,
+        backup_mode=spec.backup_mode,
+        health_check=spec.health_check,
+        health_timeout=spec.health_timeout,
         hostname=spec.hostname,
         memory=spec.memory,
         swap=spec.swap,

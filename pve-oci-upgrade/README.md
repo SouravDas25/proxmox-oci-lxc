@@ -129,6 +129,9 @@ pve-oci destroy -f containers.yml --purge
 | `mp` | — | List of mount points |
 | `privileged` | false | Run as privileged container |
 | `purge_on_upgrade` | false | Purge volumes on upgrade |
+| `backup_mode` | snapshot | Pre-upgrade backup: `snapshot` (keeps running) or `stop` |
+| `health_check` | — | URL that must answer after an upgrade |
+| `health_timeout` | 300 | Seconds to wait for `health_check` |
 | `environment` | — | Key-value environment variables |
 
 Top-level `defaults` section applies to all containers unless overridden.
@@ -162,15 +165,43 @@ pve-oci deploy \
 
 On upgrade, the tool:
 1. Saves the existing config to `pve-ct-<vmid>-config-backup.json`
-2. Stops the container
-3. Creates a vzdump backup as a safety net
-4. Destroys the old container
-5. Recreates with the new image and the saved config
-6. Starts it back up
-7. Deletes the vzdump backup on success
+2. Creates a vzdump backup **while the old version is still running**
+3. Stops and removes the old container
+4. Recreates it with the new image and the saved config, environment included
+5. Starts it, and checks that it stays up and passes the health check, if there is one
+6. Deletes the backup
 
-If recreate fails, the tool automatically restores from the vzdump backup.
-The vzdump backup is only cleaned up after a fully successful upgrade.
+**A failed upgrade leaves the old version running.** If the backup fails or takes too long,
+nothing has been touched. If a later step fails, or the job is cancelled, the old container is
+started again or restored from the backup, and the command exits with an error. The backup is
+kept, and if the restore fails too, the tool prints the command to restore it by hand.
+
+A container that was stopped before the upgrade is left stopped. The new version has not been
+tried in that case, so its backup is kept.
+
+### Health check
+
+By default a container counts as working if it is still running 10 seconds after its start. Give
+the tool a URL to check the application itself:
+
+```yaml
+containers:
+  - vmid: 100
+    image: docker.io/library/nginx:latest
+    health_check: http://web1.lan/
+    health_timeout: 120
+```
+
+If the URL doesn't answer with a 2xx or 3xx status in time, the old version is restored. Allow
+enough time for a slow first start, and keep in mind that the restore covers the container only:
+an external database that the new version has already migrated stays migrated.
+
+### Backup mode
+
+`backup_mode: snapshot` (default) backs up without stopping the container. Changes made to the
+root disk after the snapshot are lost if the old version has to be restored. If the container
+keeps data on its root disk, `backup_mode: stop` shuts it down for the backup, at the cost of a
+longer downtime.
 
 ### Upgrade with full purge
 
@@ -235,7 +266,11 @@ the tool prints the `rm /etc/pve/lxc/<vmid>.conf` command to run on the node.
 | `--no-start` | false | Don't auto-start after create |
 | `--no-backup` | false | Skip config backup on upgrade |
 | `--purge-on-upgrade` | false | Purge all PVE-managed volumes/refs on upgrade destroy |
-| `--poll-timeout` | 300 | Task polling timeout in seconds |
+| `--poll-timeout` | 300 | Seconds to wait for each ordinary step (also on `apply`) |
+| `--backup-timeout` | 1800 | Seconds to wait for the backup, or for restoring it (also on `apply`) |
+| `--backup-mode` | snapshot | Pre-upgrade backup: `snapshot` (keeps running) or `stop` |
+| `--health-check` | — | URL that must answer after an upgrade |
+| `--health-timeout` | 300 | Seconds to wait for `--health-check` |
 | `--profile` | default | Credentials profile to use |
 
 ## Rollback options
@@ -251,7 +286,9 @@ the tool prints the `rm /etc/pve/lxc/<vmid>.conf` command to run on the node.
 - Always use bind mount points (`--mp0`) for persistent data — the rootfs gets replaced on upgrade.
   Proxmox-managed volumes (e.g. `local-lvm:8`) are destroyed along with the container.
   Only host bind mounts (e.g. `/mnt/data,mp=/app/data`) survive a destroy/recreate cycle.
-- Old templates are kept (timestamped) so you can rollback.
+- The pulled template is deleted after each run. For `rollback`, pull the old image again first.
 - Node is auto-detected. Use `--node` to override.
 - Template file extension is auto-detected after pull (handles `.tar`, `.tar.zst`, `.tar.gz`).
 - Upgrades create a temporary vzdump backup for safe recovery. It's automatically deleted on success.
+  The storage's retention setting is not applied to it, so your own backups are never pruned.
+- `pve-ct-<vmid>-config-backup.json` contains the container's environment, secrets included. Don't commit it.
