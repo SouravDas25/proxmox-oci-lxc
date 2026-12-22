@@ -13,6 +13,7 @@ auth:
 defaults:
   storage: local
   rootfs_storage: local-lvm
+  # backup_storage: nas     # optional: where to back up before an upgrade (default: storage)
   memory: 512
   swap: 256
   cores: 1
@@ -31,6 +32,13 @@ containers:
     environment:
       NGINX_HOST: example.com
       NGINX_PORT: "80"
+    firewall:                 # needs the datacenter firewall to be on
+      options:
+        policy_in: DROP
+        dhcp: true
+      rules:
+        - {type: in, action: ACCEPT, proto: tcp, dport: "80,443"}
+        - {type: in, action: ACCEPT, macro: Ping}
 
   - vmid: 101
     image: docker.io/library/redis:7

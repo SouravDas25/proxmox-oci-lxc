@@ -126,6 +126,7 @@ def _deploy(args):
         image=args.image,
         storage=args.storage,
         rootfs_storage=args.rootfs_storage,
+        backup_storage=args.backup_storage,
         backup_config=not args.no_backup,
         poll_timeout=args.poll_timeout,
         backup_timeout=args.backup_timeout,
@@ -204,9 +205,11 @@ def parse_args():
     dp.add_argument("--image", required=True,
                     help="OCI image reference, e.g. docker.io/library/nginx:2.0")
     dp.add_argument("--storage", default=None,
-                    help="Storage for OCI image / templates / backups (interactive if omitted)")
+                    help="Storage for OCI image / templates (interactive if omitted)")
     dp.add_argument("--rootfs-storage", default=None,
                     help="Storage for container rootfs (interactive if omitted)")
+    dp.add_argument("--backup-storage", default=None,
+                    help="Storage for the pre-upgrade backup (default: same as --storage)")
     dp.add_argument("--no-backup", action="store_true", help="Skip config backup on upgrade")
     _add_timeout_args(dp)
     dp.add_argument("--backup-mode", choices=BACKUP_MODES, default=DeployConfig.backup_mode,

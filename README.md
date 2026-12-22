@@ -101,6 +101,7 @@ containers:
     rootfs_size: "8"
     storage: cephfs           # Template storage
     rootfs_storage: local-lvm # Container rootfs storage
+    backup_storage: nas       # Backup before an upgrade (default: storage)
     privileged: false
     purge_on_upgrade: false
     net:
@@ -109,6 +110,11 @@ containers:
       - /mnt/data,mp=/data
     environment:
       APP_ENV: production
+    firewall:                 # Set up before the first start
+      options:
+        policy_in: DROP
+      rules:
+        - {type: in, action: ACCEPT, proto: tcp, dport: 80}
 ```
 
 ## Generate YAML from Existing Containers
@@ -147,7 +153,7 @@ Or use environment variables:
 
 - Proxmox VE 9.1+ (OCI registry pull support)
 - Python 3.10+
-- API token with PVEAdmin or appropriate permissions
+- API token with the [required privileges](pve-oci-upgrade/README.md#setup) (`PVEAdmin` is not enough: it can't pull images)
 
 ## License
 

@@ -17,6 +17,7 @@ class DeployConfig:
     node: str | None = None
     storage: str | None = None
     rootfs_storage: str | None = None
+    backup_storage: str | None = None  # default: storage
     verify_ssl: bool = False
     backup_config: bool = True
     poll_interval: int = 2
@@ -38,3 +39,4 @@ class DeployConfig:
     unprivileged: bool = True
     purge_on_upgrade: bool = False
     env: str = ""  # Proxmox env format: "KEY=val,KEY2=val2"
+    firewall: dict | None = None  # {"options": {...}, "rules": [...]}, None: leave it alone

@@ -30,6 +30,7 @@ class Upgrade:
         self.cfg = cfg
         self.ostemplate = ostemplate
         self.config = client.get_config()
+        self.firewall = client.get_firewall()
         self.was_running = client.is_running()
         self.backup_volid: str | None = None
         self.old_container_removed = False
@@ -63,9 +64,10 @@ class Upgrade:
 
     def _back_up(self):
         print(f"\n[3] Creating backup (the container keeps its current state until this is done) ...")
-        upid = self.client.vzdump_backup(storage=self.cfg.storage, mode=self.cfg.backup_mode)
+        storage = self.cfg.backup_storage or self.cfg.storage
+        upid = self.client.vzdump_backup(storage=storage, mode=self.cfg.backup_mode)
         self.client.wait_for_task(upid, label="Backup", timeout=self.cfg.backup_timeout)
-        self.backup_volid = self.client.backup_from_task(upid, self.cfg.storage)
+        self.backup_volid = self.client.backup_from_task(upid, storage)
         if not self.backup_volid:
             raise RuntimeError(
                 "The backup finished but could not be found on the storage. "
@@ -84,6 +86,7 @@ class Upgrade:
         client.wait_for_task(client.create(self.ostemplate, self.config), label="Create")
         client.reapply_post_create_config(self.config)
         client.apply_env()
+        client.apply_firewall(self.firewall)
 
         if self.was_running:
             print(f"\n[5] Starting the new version ...")

@@ -14,7 +14,9 @@ def rollback(cfg: DeployConfig, backup_file: str, old_template: str, no_start: b
 
     config = json.loads(Path(backup_file).read_text())
 
+    firewall = None
     if client.container_exists():
+        firewall = client.get_firewall()  # deleted together with the container
         status = client.get_status()
         was_running = status.get("status") == "running"
         if was_running:
@@ -27,6 +29,7 @@ def rollback(cfg: DeployConfig, backup_file: str, old_template: str, no_start: b
 
     upid = client.create(old_template, config)
     client.wait_for_task(upid, label="Create")
+    client.apply_firewall(firewall)
 
     if was_running and not no_start:
         upid = client.start()
