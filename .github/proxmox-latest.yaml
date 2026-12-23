@@ -1,0 +1,6 @@
+# For the tests in workflows/integration.yml: Proxmox VE with all updates installed
+apiVersion: proxbase.virtbase.com/v1alpha1
+kind: Cluster
+name: ci
+proxmox:
+  upgrade: true

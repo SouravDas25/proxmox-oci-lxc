@@ -368,3 +368,9 @@ the tool prints the `rm /etc/pve/lxc/<vmid>.conf` command to run on the node.
 - Upgrades create a temporary vzdump backup for safe recovery. It's automatically deleted on success.
   The storage's retention setting is not applied to it, so your own backups are never pruned.
 - `pve-ct-<vmid>-config-backup.json` contains the container's environment, secrets included. Don't commit it.
+
+## Tests
+
+Every pull request runs `pve-oci` against a real Proxmox VE, which is installed on GitHub's runner
+and thrown away afterwards. The tests are in `tests/`; `tests/conftest.py` says what they need.
+Never run them against a Proxmox VE that you care about.
