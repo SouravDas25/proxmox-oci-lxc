@@ -23,6 +23,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from proxmoxer import ProxmoxAPI
 
 README = Path(__file__).parents[1] / "README.md"
 VMIDS = itertools.count(900)
@@ -115,6 +116,19 @@ class Container:
 
     def set_notes(self, notes: str):
         self.node.run("pvesh", "set", f"/nodes/{self.node.name}/lxc/{self.vmid}/config", "--description", notes)
+
+    def change_env(self, **changes: str | None):
+        """Change variables like someone does in the web interface. None removes a variable."""
+        user, token_name = self.env["PVE_TOKEN_ID"].split("!")
+        api = ProxmoxAPI(self.env["PVE_HOST"], user=user, token_name=token_name,
+                         token_value=self.env["PVE_TOKEN_SECRET"], verify_ssl=False)
+        variables = dict(entry.split("=", 1) for entry in self.config()["env"].split("\0")) | changes
+        api.nodes(self.node.name).lxc(self.vmid).config.put(
+            env="\0".join(f"{name}={value}" for name, value in variables.items() if value is not None))
+
+    def add_config_line(self, line: str):
+        """Add a line to the container's config file, like someone does in an editor."""
+        self.node.run("sed", "-i", f"1i {line}", f"/etc/pve/lxc/{self.vmid}.conf")
 
     # -- Checking, as root on the node --------------------------------------
 

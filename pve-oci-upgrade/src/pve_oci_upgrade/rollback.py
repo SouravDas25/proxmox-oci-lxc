@@ -29,7 +29,7 @@ def rollback(cfg: DeployConfig, backup_file: str, old_template: str, no_start: b
         Rollback(client, cfg, old_template, old_config, no_start).run()
     else:
         print(f"\n[2] Container {cfg.vmid} does not exist — creating it ...")
-        _create_old_version(client, old_template, old_config)
+        _create_old_version(client, old_template, old_config, current_config=old_config)
         if no_start:
             print("  --no-start specified, skipping start.")
         else:
@@ -39,7 +39,10 @@ def rollback(cfg: DeployConfig, backup_file: str, old_template: str, no_start: b
 
 
 class Rollback(Upgrade):
-    """An upgrade to the old image, but with the config and environment saved back then."""
+    """An upgrade to the old image, but with the config and environment saved back then.
+
+    Only variables that were changed by hand since then stay as they are now.
+    """
 
     def __init__(self, client: PVEClient, cfg: DeployConfig, old_template: str, old_config: dict,
                  no_start: bool):
@@ -48,9 +51,9 @@ class Rollback(Upgrade):
         self.start_new = self.was_running and not no_start
 
     def _create(self):
-        _create_old_version(self.client, self.ostemplate, self.old_config)
+        _create_old_version(self.client, self.ostemplate, self.old_config, self.config)
 
 
-def _create_old_version(client: PVEClient, old_template: str, old_config: dict):
+def _create_old_version(client: PVEClient, old_template: str, old_config: dict, current_config: dict):
     client.wait_for_task(client.create(old_template, old_config), label="Create")
-    client.reapply_post_create_config(old_config)
+    client.restore_env(old_config, current_config)

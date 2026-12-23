@@ -1,41 +1,18 @@
 """Proxmox VE API client wrapper for OCI container operations."""
 
-import hashlib
 import re
 
 from proxmoxer import ProxmoxAPI
 
 from .config import DeployConfig
+from .environment import (
+    Environment, container_env, environment_for_deploy, environment_for_rollback, format_env,
+    parse_env, read_record, write_record)
 from .firewall import FirewallMixin
 from .storage import StorageMixin
 from .backup import BackupMixin
 from .tasks import TaskMixin
 from .template import TemplateMixin
-
-
-# The image's env vars as "NAME=hash ...", hidden in the container's notes. Notes are readable by
-# more users than the environment is, so they never get the values.
-IMAGE_ENV_RECORD = re.compile(r"\n*<!-- pve-oci, for the next upgrade: (.*?) -->", re.S)
-
-
-def _parse_env(env: str) -> dict[str, str]:
-    """Parse the NUL-separated env format of Proxmox."""
-    return dict(entry.split("=", 1) for entry in env.split("\0") if "=" in entry)
-
-
-def _short_hash(value: str) -> str:
-    return hashlib.sha256(value.encode()).hexdigest()[:12]
-
-
-def _read_image_env_record(description: str) -> dict[str, str]:
-    record = IMAGE_ENV_RECORD.search(description)
-    return _parse_env("\0".join(record.group(1).split())) if record else {}
-
-
-def _write_image_env_record(description: str, image_env: dict[str, str]) -> str:
-    record = " ".join(f"{k}={_short_hash(v)}" for k, v in image_env.items())
-    notes = IMAGE_ENV_RECORD.sub("", description).rstrip("\n")
-    return f"{notes}\n\n<!-- pve-oci, for the next upgrade: {record} -->".lstrip("\n")
 
 
 def connect(host: str, token_id: str, token_secret: str, verify_ssl: bool) -> ProxmoxAPI:
@@ -145,41 +122,52 @@ class PVEClient(StorageMixin, BackupMixin, FirewallMixin, TaskMixin, TemplateMix
     def apply_env(self, old_config: dict | None = None):
         """Set the env vars of a container that was just created from its image.
 
-        Each of these wins over the ones before it: the image's defaults, the
-        manifest, and what was set on the old container (`old_config`, on an upgrade).
-
-        A variable that still has the old image's default was not set by anyone, so
-        it is not kept: it would stay at the first version ever deployed. To know
-        them, the image's defaults are recorded for the next upgrade. Without such a
-        record (containers from before it existed) every old variable is kept.
+        `old_config` is the container it replaces, on an upgrade. See environment.py for which
+        value wins.
         """
-        config = self.get_config()  # right after the create, "env" is exactly the image's
-        image = _parse_env(config.get("env", ""))
-        manifest = _parse_env(self.cfg.env)
         old_config = old_config or {}
-        recorded = _read_image_env_record(old_config.get("description", ""))
-        kept = {k: v for k, v in _parse_env(old_config.get("env", "")).items()
-                if recorded.get(k) != _short_hash(v)}
-        env = {**image, **manifest, **kept}
+        config = self.get_config()  # right after the create, "env" is exactly the image's
+        new = environment_for_deploy(parse_env(config.get("env", "")), parse_env(self.cfg.env), old_config)
 
         print(f"  Setting environment variables ...")
-        if kept and not recorded:
+        if container_env(old_config) and read_record(old_config) is None:
             print("  NOTE: unknown which variables came from the old image, so all are kept.")
-        differing = [k for k in kept if k in image and k not in manifest and kept[k] != image[k]]
-        if differing:
-            print(f"  NOTE: kept, although the new image has another value: {', '.join(differing)}")
-            print("  If you didn't set them yourself, remove them from the container's environment "
-                  "just before the next upgrade.")
+        if new.kept:
+            print(f"  NOTE: kept, although the YAML file or the image has another value: {', '.join(new.kept)}")
+        if new.unknown:
+            print(f"  If you didn't set {', '.join(new.unknown)} yourself, remove them from the container's "
+                  f"environment before the next upgrade.")
+        if new.removed:
+            print(f"  NOTE: not set, because they were removed from the container: {', '.join(new.removed)}")
+        if new.left_out:
+            print(f"  NOTE: kept, although the YAML file no longer has them: {', '.join(new.left_out)}")
+        self._set_env(config, new)
 
+    def restore_env(self, saved_config: dict, current_config: dict):
+        """Set the env vars of an old version, for a rollback from `current_config`."""
+        new = environment_for_rollback(saved_config, current_config)
+        print(f"  Restoring environment variables ...")
+        if new.kept:
+            print(f"  NOTE: kept, because they were changed after the upgrade: {', '.join(new.kept)}")
+        if new.removed:
+            print(f"  NOTE: not set, because they were removed after the upgrade: {', '.join(new.removed)}")
+        self._set_env(self.get_config(), new)
+
+    def _set_env(self, config: dict, new: Environment):
+        """`config` is what the container has now."""
         params = {}
-        if env != image:
-            params["env"] = "\0".join(f"{k}={v}" for k, v in env.items())
-        description = _write_image_env_record(config.get("description", ""), image)
-        if len(description.encode()) <= 8192:  # the limit of Proxmox
-            params["description"] = description
-        else:
-            print("  NOTE: the container's notes are too long to record the image's variables. "
-                  "The next upgrade keeps their current values.")
+        if new.variables != parse_env(config.get("env", "")):
+            if new.variables:
+                params["env"] = format_env(new.variables)
+            else:
+                params["delete"] = "env"
+        if new.record is not None and new.record != read_record(config):
+            description = write_record(config.get("description", ""), new.record)
+            if len(description.encode()) <= 8192:  # the limit of Proxmox
+                params["description"] = description
+            else:
+                print("  NOTE: the container's notes are too long to record who set the variables. "
+                      "The next upgrade keeps their current values.")
         if params:
             self.api.nodes(self.node).lxc(self.cfg.vmid).config.put(**params)
 
@@ -218,8 +206,9 @@ class PVEClient(StorageMixin, BackupMixin, FirewallMixin, TaskMixin, TemplateMix
         return net
 
     def reapply_post_create_config(self, config: dict):
-        """Put back exactly the env vars of `config`, for going back to an old version."""
-        if "env" not in config:
+        """Put back exactly the env vars of `config`, after it was restored from a backup."""
+        env = container_env(config)
+        if not env:
             return
         print(f"  Re-applying env vars ...")
-        self.api.nodes(self.node).lxc(self.cfg.vmid).config.put(env=config["env"])
+        self.api.nodes(self.node).lxc(self.cfg.vmid).config.put(env=format_env(env))

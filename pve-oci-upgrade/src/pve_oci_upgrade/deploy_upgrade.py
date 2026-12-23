@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .client import PVEClient
 from .config import DeployConfig
+from .environment import RAW_KEYS
 from .health import wait_until_healthy
 
 
@@ -136,7 +137,7 @@ class Upgrade:
         """Proxmox only lets root@pam itself restore raw lxc.* options, not an API token."""
         restored = self.client.get_config().get("lxc", [])
         lost = [f"{key}: {value}" for key, value in self.config.get("lxc", [])
-                if [key, value] not in restored and not key.startswith("lxc.environment")]
+                if [key, value] not in restored and key not in RAW_KEYS]
         if lost:
             print("  NOTE: Proxmox could not restore these options. The next upgrade sets them again.")
             print(f"  If the container needs them, add them to /etc/pve/lxc/{self.cfg.vmid}.conf "
