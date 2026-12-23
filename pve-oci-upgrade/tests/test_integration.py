@@ -5,10 +5,11 @@ import yaml
 
 from conftest import wait_until
 
-# From Amazon's copy of Docker Hub, which has no strict limit on pulls from shared addresses
+# From Amazon's copy of Docker Hub, which has no strict limit on pulls from shared addresses.
+# Apache and not nginx: nginx overwrites the memory that process_env() reads.
 REGISTRY = "public.ecr.aws/docker/library"
-OLD = f"{REGISTRY}/nginx:1.28-alpine"
-NEW = f"{REGISTRY}/nginx:1.29-alpine"
+OLD = f"{REGISTRY}/httpd:2.4.65-alpine"
+NEW = f"{REGISTRY}/httpd:2.4.66-alpine"
 CANNOT_RUN = f"{REGISTRY}/hello-world:latest"  # exits right after its start
 
 ENVIRONMENT = {"GREETING": "hello world", "MODE": "test"}
@@ -33,14 +34,14 @@ def deployed(container):
 def assert_put_back(container, before: dict):
     """The old version runs as if nothing had happened, and its backup is still there."""
     assert container.state() == before
-    assert container.nginx_version() == "1.28"
+    assert container.version() == "2.4.65"
     assert container.process_env().items() >= ENVIRONMENT.items()
     assert len(container.backups()) == 1
 
 
 def test_first_deploy(deployed):
     assert deployed.is_running()
-    assert deployed.nginx_version() == "1.28"
+    assert deployed.version() == "2.4.65"
     assert deployed.process_env().items() >= ENVIRONMENT.items()
 
     firewall = deployed.firewall()
@@ -63,7 +64,7 @@ def test_upgrade(container, forward):
     assert result.returncode == 0
     assert "Health check passed" in result.stdout
     assert container.is_running()
-    assert container.nginx_version() == "1.29"
+    assert container.version() == "2.4.66"
     assert container.process_env().items() >= ENVIRONMENT.items()
     assert container.firewall() == before["firewall"]
     for key in ("hostname", "memory", "swap", "cores", "net0", "rootfs", "unprivileged"):
@@ -114,7 +115,7 @@ def test_upgrade_of_a_stopped_container(deployed):
     assert not deployed.is_running()
     assert len(deployed.backups()) == 1  # the new version has never run
     deployed.node.run("pct", "start", str(deployed.vmid))
-    assert deployed.nginx_version() == "1.29"
+    assert deployed.version() == "2.4.66"
 
 
 def test_rollback(deployed):
@@ -127,7 +128,7 @@ def test_rollback(deployed):
 
     assert result.returncode == 0
     assert deployed.is_running()
-    assert deployed.nginx_version() == "1.28"
+    assert deployed.version() == "2.4.65"
     assert deployed.firewall() == firewall
 
 
@@ -139,9 +140,9 @@ def test_firewall_blocks_traffic(container, datacenter_firewall):
     assert result.returncode == 0
 
     def reachable() -> bool:
-        return "nginx" in container.node.run("curl", "-s", "-m", "3", f"http://{ip}/", check=False)
+        return "It works" in container.node.run("curl", "-s", "-m", "3", f"http://{ip}/", check=False)
 
-    assert "nginx" in container.exec("wget", "-qO-", "http://127.0.0.1/")  # it does answer
+    assert "It works" in container.exec("wget", "-qO-", "http://127.0.0.1/")  # it does answer
     wait_until(lambda: not reachable())
     container.node.run("pvesh", "create", f"/nodes/{container.node.name}/lxc/{container.vmid}/firewall/rules",
                        "--type", "in", "--action", "ACCEPT", "--proto", "tcp", "--dport", "80", "--enable", "1")
