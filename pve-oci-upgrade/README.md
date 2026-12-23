@@ -274,21 +274,36 @@ an external database that the new version has already migrated stays migrated.
 ### Environment variables of a container
 
 A container gets the image's own variables, and those under `environment` in the YAML file, which
-win over the image's. On an upgrade:
+win over the image's. **What you change on the container by hand wins over both**, for example under
+Options → Environment in the web interface. On an upgrade:
 
-- Variables that you changed or added on the container keep their value, also if the YAML file has
-  another one.
-- Variables that still have the old image's value get the new image's, or the one in the YAML
-  file. They are removed if the new image no longer has them.
+- Variables that you changed or added on the container keep their value. If the YAML file or the new
+  image has another one, the tool says so.
+- Variables that you removed from the container stay removed.
+- All others get the value from the YAML file or the new image. Those of the old image are removed
+  if the new one no longer has them.
+- Variables that you removed from the YAML file stay on the container. Remove them there as well.
+
+To let a variable that you changed follow the YAML file again, put the value it has on the container
+in the YAML file, and upgrade once. From then on, the YAML file is in charge of it.
 
 If a variable must not change with the image, such as the path of a data directory, put it in the
-YAML file.
+YAML file. The same goes for every other setting that the application needs: what you set by hand is
+only on the container and in its backups, so a new container would start without it. Passwords are
+better set by hand if others can read the YAML file; keep a copy of them somewhere safe.
 
-To tell the two apart, the tool records the names and hashes of the image's variables in a comment
-in the container's notes. It is only visible when you edit them; leave it there. Containers
-deployed before this record existed, or whose record was deleted, keep all their variables on the
-next upgrade. The tool then lists those that differ from the new image. If you didn't set them
-yourself, remove them from the container's environment just before the upgrade after that.
+`lxc.environment` lines in the container's config file count as set by hand. An API token can't
+write them, so they become ordinary variables.
+
+To know what was changed by hand, the tool records in a comment in the container's notes where each
+variable came from, with a hash of its value. It is only visible when you edit the notes; leave it
+there. If it is missing or doesn't know a variable, because an older version of the tool deployed
+the container, the variable is kept. The tool then lists those with another value than the YAML file
+or the new image. If you didn't set them yourself, remove them from the container's environment before
+the next upgrade.
+
+One change can't be recognized: a variable that you set to the value it already had. It keeps
+following the YAML file or the image.
 
 ### Backup mode
 
@@ -328,8 +343,9 @@ The template has to be there already. The tool deletes it after each run, so pul
 again first.
 
 A rollback works like an upgrade: it backs up the current version, replaces it with the old one,
-and checks that the old one stays up. The environment is restored exactly as it was before that
-upgrade. **If anything fails, the current version is put back**, within the same
+and checks that the old one stays up. The environment is restored as it was before that upgrade,
+except for variables that you changed by hand since then: those stay as they are now. **If anything
+fails, the current version is put back**, within the same
 [limits](#upgrade-to-a-new-version-same-command), and the command exits with an error.
 
 The backup goes to the storage of `--template`. If that one can't hold backups, name another with

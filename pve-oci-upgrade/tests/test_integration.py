@@ -15,7 +15,7 @@ NEW = f"{REGISTRY}/httpd:2.4.66-alpine"
 CANNOT_RUN = f"{REGISTRY}/hello-world:latest"  # exits right after its start
 
 ENVIRONMENT = {"GREETING": "hello world", "MODE": "test"}
-RECORD = "<!-- pve-oci, for the next upgrade:"  # in the notes: which variables came from the image
+RECORD = "<!-- pve-oci, for the next upgrade:"  # in the notes: where each variable came from
 FIREWALL = {
     "options": {"policy_in": "DROP", "dhcp": True},
     "rules": [
@@ -55,8 +55,8 @@ def test_first_deploy(deployed):
     assert deployed.node.files("vztmpl") == []  # the pulled image was cleaned up
 
     notes = deployed.config()["description"]
-    assert RECORD in notes and "HTTPD_VERSION=" in notes
-    assert "2.4.65" not in notes  # more people can read the notes than the environment
+    assert RECORD in notes and "HTTPD_VERSION=" in notes and "GREETING=yaml:" in notes
+    assert "2.4.65" not in notes and "hello" not in notes  # more people can read them than the environment
 
 
 def test_upgrade(container, forward):
@@ -85,6 +85,26 @@ def test_upgrade(container, forward):
     assert container.node.files("vztmpl") == []
 
 
+def test_upgrades_keep_what_was_changed_by_hand(deployed):
+    """Also if the YAML file or the image says otherwise. The rest follows the two of them."""
+    by_hand = {
+        "MODE": "by hand", "ADDED": "by hand", "FROM_FILE": "by hand",
+        "HTTPD_VERSION": "2.4.66",  # by chance what NEW has
+    }
+    deployed.change_env(MODE="by hand", ADDED="by hand", HTTPD_VERSION="2.4.66", HTTPD_SHA256=None)
+    deployed.add_config_line("lxc.environment: FROM_FILE=by hand")
+
+    for image, version in ((NEW, "2.4.66"), (OLD, "2.4.65")):
+        from_yaml = {"GREETING": f"hello {version}", "MODE": f"test {version}", "NEW_IN_YAML": "yes"}
+        result = deployed.apply(image, environment=from_yaml)
+        assert result.returncode == 0
+        assert re.search("another value: .*MODE", result.stdout)
+        assert deployed.version() == version
+        environment = deployed.process_env()
+        assert environment.items() >= {**from_yaml, **by_hand}.items()
+        assert "HTTPD_SHA256" not in environment
+
+
 def test_upgrade_keeps_an_image_variable_that_was_changed(container):
     """On the first deploy the YAML file wins over the image, and an upgrade does not undo that."""
     assert container.apply(OLD, environment={"HTTPD_VERSION": "mine"}).returncode == 0
@@ -103,6 +123,10 @@ def test_upgrade_of_a_container_without_a_record(deployed):
     assert deployed.process_env().items() >= {**ENVIRONMENT, "HTTPD_VERSION": "2.4.65"}.items()
     assert re.search("another value: .*HTTPD_VERSION", result.stdout)
     assert RECORD in deployed.config()["description"]
+
+    deployed.change_env(HTTPD_VERSION=None)  # as the tool says, for one that nobody has set
+    assert deployed.apply(NEW).returncode == 0
+    assert deployed.process_env().items() >= {**ENVIRONMENT, "HTTPD_VERSION": "2.4.66"}.items()
 
 
 def test_upgrade_fails_its_health_check(deployed):
@@ -131,6 +155,14 @@ def test_upgrade_with_a_firewall_rule_that_proxmox_rejects(deployed):
     rule = {"type": "in", "action": "ACCEPT", "macro": "NoSuchMacro"}
     assert deployed.apply(NEW, firewall={"rules": [rule]}).returncode != 0
     assert_put_back(deployed, before)
+
+
+def test_failed_upgrade_keeps_variables_from_the_config_file(deployed):
+    """Proxmox does not restore such lines for an API token."""
+    deployed.add_config_line("lxc.environment: FROM_FILE=by hand")
+    assert deployed.apply(CANNOT_RUN).returncode != 0
+    assert deployed.version() == "2.4.65"
+    assert deployed.process_env().items() >= {**ENVIRONMENT, "FROM_FILE": "by hand"}.items()
 
 
 def test_upgrade_without_a_place_for_the_backup(deployed):
@@ -165,6 +197,20 @@ def test_rollback(deployed):
     assert deployed.process_env() == environment
     assert deployed.firewall() == before["firewall"]
     assert deployed.backups() == []
+
+
+def test_rollback_keeps_what_was_changed_since_the_upgrade(deployed):
+    assert deployed.apply(NEW).returncode == 0
+    deployed.change_env(MODE="by hand", ADDED="by hand", GREETING=None)
+
+    result = deployed.pve_oci("rollback", "--vmid", str(deployed.vmid), "--template", deployed.pull(OLD),
+                              "--backup-file", f"pve-ct-{deployed.vmid}-config-backup.json")
+
+    assert result.returncode == 0
+    assert deployed.version() == "2.4.65"
+    environment = deployed.process_env()
+    assert environment.items() >= {"MODE": "by hand", "ADDED": "by hand", "HTTPD_VERSION": "2.4.65"}.items()
+    assert "GREETING" not in environment
 
 
 def test_rollback_without_its_template(deployed):

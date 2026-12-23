@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .client import PVEClient
 from .config import DeployConfig
+from .environment import RAW_KEYS
 from .health import wait_until_healthy
 
 
@@ -86,7 +87,7 @@ class Upgrade:
 
         print(f"\n[4] Replacing the container ...")
         if self.was_running:
-            client.wait_for_task(client.stop(), label="Stop")
+            client.stop()
         self.old_container_removed = True  # from the request on: it may be half gone
         client.wait_for_task(client.destroy(purge=cfg.purge_on_upgrade), label="Destroy")
         self.new_container_requested = True
@@ -114,7 +115,7 @@ class Upgrade:
                     # Removed first: its firewall must not stay behind, and Proxmox refuses
                     # to restore a backup over a container other than the one it is from.
                     if client.is_running():
-                        client.wait_for_task(client.stop(), label="Stop (failed version)")
+                        client.stop(label="Stop (failed version)")
                     client.wait_for_task(client.destroy(), label="Destroy (failed version)")
                 upid = client.restore_backup(self.backup_volid, storage=self._rootfs_storage())
                 client.wait_for_task(upid, label="Restore", timeout=cfg.backup_timeout)
@@ -136,7 +137,7 @@ class Upgrade:
         """Proxmox only lets root@pam itself restore raw lxc.* options, not an API token."""
         restored = self.client.get_config().get("lxc", [])
         lost = [f"{key}: {value}" for key, value in self.config.get("lxc", [])
-                if [key, value] not in restored and not key.startswith("lxc.environment")]
+                if [key, value] not in restored and key not in RAW_KEYS]
         if lost:
             print("  NOTE: Proxmox could not restore these options. The next upgrade sets them again.")
             print(f"  If the container needs them, add them to /etc/pve/lxc/{self.cfg.vmid}.conf "
