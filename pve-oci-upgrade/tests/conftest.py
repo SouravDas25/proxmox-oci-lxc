@@ -123,8 +123,8 @@ class Container:
     def exec(self, *command: str) -> str:
         return self.node.run("pct", "exec", str(self.vmid), "--", *command)
 
-    def nginx_version(self) -> str:
-        return re.search(r"nginx/(\d+\.\d+)", self.exec("nginx", "-v"))[1]
+    def version(self) -> str:
+        return re.search(r"Apache/([\d.]+)", self.exec("httpd", "-v"))[1]
 
     def process_env(self) -> dict[str, str]:
         """The environment that the container's main process was really started with."""
