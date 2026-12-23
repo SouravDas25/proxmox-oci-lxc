@@ -1,5 +1,7 @@
 """What pve-oci promises, checked on a real Proxmox VE. See conftest.py for the setup."""
 
+import re
+
 import pytest
 import yaml
 
@@ -13,6 +15,7 @@ NEW = f"{REGISTRY}/httpd:2.4.66-alpine"
 CANNOT_RUN = f"{REGISTRY}/hello-world:latest"  # exits right after its start
 
 ENVIRONMENT = {"GREETING": "hello world", "MODE": "test"}
+RECORD = "<!-- pve-oci, for the next upgrade:"  # in the notes: which variables came from the image
 FIREWALL = {
     "options": {"policy_in": "DROP", "dhcp": True},
     "rules": [
@@ -32,7 +35,7 @@ def deployed(container):
 
 
 def assert_put_back(container, before: dict):
-    """The old version runs as if nothing had happened, and its backup is still there."""
+    """The version from before runs as if nothing had happened, and its backup is still there."""
     assert container.state() == before
     assert container.version() == "2.4.65"
     assert container.process_env().items() >= ENVIRONMENT.items()
@@ -51,12 +54,17 @@ def test_first_deploy(deployed):
     assert "firewall=1" in deployed.config()["net0"]
     assert deployed.node.files("vztmpl") == []  # the pulled image was cleaned up
 
+    notes = deployed.config()["description"]
+    assert RECORD in notes and "HTTPD_VERSION=" in notes
+    assert "2.4.65" not in notes  # more people can read the notes than the environment
+
 
 def test_upgrade(container, forward):
     """The health check has to pass, and what was set on the container has to stay."""
     settings = {"net": ["name=eth0,bridge=vmbr0,ip=10.0.2.50/24,gw=10.0.2.2"], "firewall": FIREWALL}
     assert container.apply(OLD, environment=ENVIRONMENT, **settings).returncode == 0
     container.exec("touch", "/marker")
+    container.set_notes("Ask Kim before a restart.\n\n" + container.config()["description"])
     before = container.state()
 
     result = container.apply(NEW, health_check=forward("10.0.2.50"), health_timeout=60, **settings)
@@ -66,12 +74,35 @@ def test_upgrade(container, forward):
     assert container.is_running()
     assert container.version() == "2.4.66"
     assert container.process_env().items() >= ENVIRONMENT.items()
+    assert container.process_env()["HTTPD_VERSION"] == "2.4.66"  # from the new image
+    assert container.config()["description"].startswith("Ask Kim before a restart.")
+    assert container.config()["description"].count(RECORD) == 1
     assert container.firewall() == before["firewall"]
     for key in ("hostname", "memory", "swap", "cores", "net0", "rootfs", "unprivileged"):
         assert container.settings()[key] == before["config"][key]
     assert "marker" not in container.exec("ls", "/")  # a new root disk
     assert container.backups() == []
     assert container.node.files("vztmpl") == []
+
+
+def test_upgrade_keeps_an_image_variable_that_was_changed(container):
+    """On the first deploy the YAML file wins over the image, and an upgrade does not undo that."""
+    assert container.apply(OLD, environment={"HTTPD_VERSION": "mine"}).returncode == 0
+    assert container.process_env()["HTTPD_VERSION"] == "mine"
+    assert container.apply(NEW).returncode == 0
+    assert container.version() == "2.4.66"
+    assert container.process_env()["HTTPD_VERSION"] == "mine"
+
+
+def test_upgrade_of_a_container_without_a_record(deployed):
+    """As deployed by an older pve-oci: nobody knows who set a variable, so all are kept."""
+    deployed.set_notes("no record here")
+    result = deployed.apply(NEW)
+    assert result.returncode == 0
+    assert deployed.version() == "2.4.66"
+    assert deployed.process_env().items() >= {**ENVIRONMENT, "HTTPD_VERSION": "2.4.65"}.items()
+    assert re.search("another value: .*HTTPD_VERSION", result.stdout)
+    assert RECORD in deployed.config()["description"]
 
 
 def test_upgrade_fails_its_health_check(deployed):
@@ -90,7 +121,8 @@ def test_upgrade_to_an_image_that_cannot_run(deployed):
 def test_upgrade_is_cancelled(deployed):
     """As when a CI job is cancelled at the worst moment: the old container is already gone."""
     before = deployed.state()
-    assert deployed.cancel_apply(NEW, once="Creating container") != 0
+    deployed.write_yaml(NEW)
+    assert deployed.cancel("apply", "containers.yml", once="Creating container") != 0
     assert_put_back(deployed, before)
 
 
@@ -119,7 +151,7 @@ def test_upgrade_of_a_stopped_container(deployed):
 
 
 def test_rollback(deployed):
-    firewall = deployed.firewall()
+    before, environment = deployed.state(), deployed.process_env()
     assert deployed.apply(NEW).returncode == 0
     template = deployed.pull(OLD)
 
@@ -129,7 +161,37 @@ def test_rollback(deployed):
     assert result.returncode == 0
     assert deployed.is_running()
     assert deployed.version() == "2.4.65"
-    assert deployed.firewall() == firewall
+    assert deployed.settings() == before["config"]
+    assert deployed.process_env() == environment
+    assert deployed.firewall() == before["firewall"]
+    assert deployed.backups() == []
+
+
+def test_rollback_without_its_template(deployed):
+    """The most likely mistake, because the tool deletes the template after each run."""
+    before = deployed.state()
+    result = deployed.pve_oci("rollback", "--vmid", str(deployed.vmid), "--backup-file", deployed.save_config(),
+                              "--template", "local:vztmpl/gone.tar")
+    assert result.returncode != 0
+    assert "Nothing was changed" in result.stdout
+    assert deployed.state() == before
+    assert deployed.backups() == []
+
+
+def test_rollback_to_an_image_that_cannot_run(deployed):
+    before = deployed.state()
+    result = deployed.pve_oci("rollback", "--vmid", str(deployed.vmid), "--backup-file", deployed.save_config(),
+                              "--template", deployed.pull(CANNOT_RUN))
+    assert result.returncode != 0
+    assert_put_back(deployed, before)
+
+
+def test_rollback_is_cancelled(deployed):
+    before = deployed.state()
+    status = deployed.cancel("rollback", "--vmid", str(deployed.vmid), "--backup-file", deployed.save_config(),
+                             "--template", deployed.pull(NEW), once="Creating container")
+    assert status != 0
+    assert_put_back(deployed, before)
 
 
 def test_firewall_blocks_traffic(container, datacenter_firewall):
