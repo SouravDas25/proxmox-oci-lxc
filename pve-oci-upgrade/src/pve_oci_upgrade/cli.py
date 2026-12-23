@@ -36,6 +36,12 @@ def _add_auth_args(parser):
                         help="Verify SSL certificate")
 
 
+def _add_backup_mode_arg(parser):
+    parser.add_argument("--backup-mode", choices=BACKUP_MODES, default=DeployConfig.backup_mode,
+                        help="snapshot: back up while the container runs; stop: shut it down for the "
+                             "whole backup (default: %(default)s)")
+
+
 def _add_timeout_args(parser):
     parser.add_argument("--poll-timeout", type=int, default=DeployConfig.poll_timeout,
                         help="Seconds to wait for each ordinary step (default: %(default)s)")
@@ -147,7 +153,15 @@ def _deploy(args):
 
 
 def _rollback(args):
-    cfg = DeployConfig(**_resolve_auth(args), vmid=args.vmid, image="")
+    cfg = DeployConfig(
+        **_resolve_auth(args),
+        vmid=args.vmid,
+        image="",
+        backup_storage=args.backup_storage,
+        poll_timeout=args.poll_timeout,
+        backup_timeout=args.backup_timeout,
+        backup_mode=args.backup_mode,
+    )
     rollback(cfg, args.backup_file, args.template, no_start=args.no_start)
 
 
@@ -212,9 +226,7 @@ def parse_args():
                     help="Storage for the pre-upgrade backup (default: same as --storage)")
     dp.add_argument("--no-backup", action="store_true", help="Skip config backup on upgrade")
     _add_timeout_args(dp)
-    dp.add_argument("--backup-mode", choices=BACKUP_MODES, default=DeployConfig.backup_mode,
-                    help="snapshot: back up while the container runs; stop: shut it down for the "
-                         "whole backup (default: %(default)s)")
+    _add_backup_mode_arg(dp)
     dp.add_argument("--health-check", default=None, metavar="URL",
                     help="URL that must answer after an upgrade; if it doesn't, the old version is restored")
     dp.add_argument("--health-timeout", type=int, default=DeployConfig.health_timeout,
@@ -249,6 +261,10 @@ def parse_args():
                     help="Old template volid, e.g. local:vztmpl/nginx-1.0.tar.zst")
     rb.add_argument("--no-start", action="store_true",
                     help="Don't start the container after rollback")
+    rb.add_argument("--backup-storage", default=None,
+                    help="Storage for the backup of the current version (default: the storage of --template)")
+    _add_backup_mode_arg(rb)
+    _add_timeout_args(rb)
 
     # -- destroy subcommand -------------------------------------------------
     ds = sub.add_parser("destroy", help="Stop and destroy a container")

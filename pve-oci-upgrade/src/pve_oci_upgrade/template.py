@@ -41,6 +41,11 @@ class TemplateMixin:
             print(f"  Warning: could not scan storage for template: {e}")
         return f"{self.cfg.storage}:vztmpl/{base}.tar"
 
+    def template_exists(self, volid: str) -> bool:
+        storage_name = volid.split(":")[0]
+        contents = self.api.nodes(self.node).storage(storage_name).content.get(content="vztmpl")
+        return any(item.get("volid") == volid for item in contents)
+
     def delete_template(self, volid: str):
         """Delete a template from storage after successful deployment."""
         try:

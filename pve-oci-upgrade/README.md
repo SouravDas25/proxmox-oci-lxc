@@ -34,7 +34,7 @@ If the token was created with *Privilege Separation*, its user needs these privi
 | `VM.Config.Network` | Network, hostname and firewall |
 | `SDN.Use` | Connecting containers to a bridge such as `vmbr0` |
 | `VM.PowerMgmt` | Starting and stopping containers |
-| `VM.Backup` | The backup before an upgrade |
+| `VM.Backup` | The backup before an upgrade or rollback |
 | `Datastore.AllocateSpace` | Container disks and backups |
 | `Datastore.AllocateTemplate`, `Datastore.Allocate` | Storing the pulled image, and deleting it afterwards |
 | `Sys.AccessNetwork` | Pulling images from a registry |
@@ -324,7 +324,18 @@ pve-oci rollback \
     --template local:vztmpl/nginx-1.0.tar.zst
 ```
 
-The environment is restored exactly as it was before that upgrade.
+The template has to be there already. The tool deletes it after each run, so pull the old image
+again first.
+
+A rollback works like an upgrade: it backs up the current version, replaces it with the old one,
+and checks that the old one stays up. The environment is restored exactly as it was before that
+upgrade. **If anything fails, the current version is put back**, within the same
+[limits](#upgrade-to-a-new-version-same-command), and the command exits with an error.
+
+The backup goes to the storage of `--template`. If that one can't hold backups, name another with
+`--backup-storage`. The backup is deleted once the old version runs, and kept if the container was
+not started. If the current version is too broken to be backed up, remove it with
+`pve-oci destroy` and run the rollback again; the container's firewall is lost in that case.
 
 Use `--no-start` to restore the container without starting it:
 
@@ -377,6 +388,10 @@ the tool prints the `rm /etc/pve/lxc/<vmid>.conf` command to run on the node.
 | `--backup-file` | required | Path to the config backup JSON |
 | `--template` | required | Old template volid, e.g. `local:vztmpl/nginx-1.0.tar.zst` |
 | `--no-start` | false | Don't start the container after rollback |
+| `--backup-storage` | storage of `--template` | Storage for the backup of the current version |
+| `--backup-mode` | snapshot | Backup of the current version: `snapshot` (keeps running) or `stop` |
+| `--poll-timeout` | 300 | Seconds to wait for each ordinary step |
+| `--backup-timeout` | 1800 | Seconds to wait for the backup, or for restoring it |
 
 ## Important
 
@@ -386,6 +401,6 @@ the tool prints the `rm /etc/pve/lxc/<vmid>.conf` command to run on the node.
 - The pulled template is deleted after each run. For `rollback`, pull the old image again first.
 - Node is auto-detected. Use `--node` to override.
 - Template file extension is auto-detected after pull (handles `.tar`, `.tar.zst`, `.tar.gz`).
-- Upgrades create a temporary vzdump backup for safe recovery. It's automatically deleted on success.
+- Upgrades and rollbacks create a temporary vzdump backup for safe recovery. It's automatically deleted on success.
   The storage's retention setting is not applied to it, so your own backups are never pruned.
 - `pve-ct-<vmid>-config-backup.json` contains the container's environment, secrets included. Don't commit it.
