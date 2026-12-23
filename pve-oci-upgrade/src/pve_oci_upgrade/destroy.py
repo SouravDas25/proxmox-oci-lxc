@@ -16,8 +16,7 @@ def destroy_container(cfg: DeployConfig, purge: bool = False):
     status = client.get_status()
     if status.get("status") == "running":
         print(f"\n[1] Stopping container {cfg.vmid} ...")
-        upid = client.stop()
-        client.wait_for_task(upid, label="Stop")
+        client.stop()
     else:
         print(f"\n[1] Container {cfg.vmid} already stopped.")
 

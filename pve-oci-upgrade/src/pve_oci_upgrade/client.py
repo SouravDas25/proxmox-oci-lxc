@@ -1,8 +1,10 @@
 """Proxmox VE API client wrapper for OCI container operations."""
 
 import re
+import time
 
 from proxmoxer import ProxmoxAPI
+from proxmoxer.core import ResourceException
 
 from .config import DeployConfig
 from .environment import (
@@ -81,10 +83,30 @@ class PVEClient(StorageMixin, BackupMixin, FirewallMixin, TaskMixin, TemplateMix
     def is_running(self) -> bool:
         return self.get_status().get("status") == "running"
 
-    def stop(self) -> str:
+    def stop(self, label: str = "Stop"):
+        """Stop the container, and return once Proxmox counts it as stopped.
+
+        That matters for a container that crashed: Proxmox is still cleaning it up. It can be
+        gone before our request arrives, or still count as running for a moment after the stop
+        task has ended, and Proxmox refuses to destroy it until then.
+        """
         print(f"  Stopping container {self.cfg.vmid} ...")
-        return self.api.nodes(self.node).lxc(self.cfg.vmid).status.shutdown.post(
-            forceStop=1, timeout=30)
+        try:
+            upid = self.api.nodes(self.node).lxc(self.cfg.vmid).status.shutdown.post(
+                forceStop=1, timeout=30)
+        except ResourceException as e:
+            if "not running" not in str(e):
+                raise
+            print("  It has already stopped by itself.")
+            return
+        self.wait_for_task(upid, label=label)
+        deadline = time.monotonic() + self.cfg.poll_timeout
+        while self.is_running():
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    f"Container {self.cfg.vmid} still counts as running {self.cfg.poll_timeout}s "
+                    f"after it was stopped")
+            time.sleep(self.cfg.poll_interval)
 
     def destroy(self, purge: bool = False) -> str:
         print(f"  Destroying container {self.cfg.vmid} (purge={purge}) ...")
