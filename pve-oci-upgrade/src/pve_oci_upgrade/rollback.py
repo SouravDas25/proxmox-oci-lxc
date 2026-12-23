@@ -1,40 +1,56 @@
 """Rollback a container to a previous config and template."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 from .client import PVEClient
 from .config import DeployConfig
+from .deploy_upgrade import Upgrade
 
 
 def rollback(cfg: DeployConfig, backup_file: str, old_template: str, no_start: bool = False):
     """Rollback to a previous config + template."""
+    cfg = replace(
+        cfg,
+        backup_storage=cfg.backup_storage or old_template.split(":")[0],
+        backup_config=False,  # it would overwrite backup_file, which has the same name
+    )
     client = PVEClient(cfg)
-    print(f"Rolling back container {cfg.vmid} using {backup_file} ...")
+    print(f"[1] Checking {backup_file} and {old_template} ...")
+    old_config = json.loads(Path(backup_file).read_text())
+    if not client.template_exists(old_template):
+        raise RuntimeError(
+            f"Template {old_template} does not exist. The tool deletes templates after each run, so "
+            f"pull the old image again first. Nothing was changed.")
 
-    config = json.loads(Path(backup_file).read_text())
-
-    firewall = None
     if client.container_exists():
-        firewall = client.get_firewall()  # deleted together with the container
-        status = client.get_status()
-        was_running = status.get("status") == "running"
-        if was_running:
-            upid = client.stop()
-            client.wait_for_task(upid, label="Stop")
-        upid = client.destroy(purge=False)
-        client.wait_for_task(upid, label="Destroy")
+        print(f"\n[2] Container {cfg.vmid} exists — rolling back ...")
+        Rollback(client, cfg, old_template, old_config, no_start).run()
     else:
-        was_running = True  # default: start after rollback unless --no-start
+        print(f"\n[2] Container {cfg.vmid} does not exist — creating it ...")
+        _create_old_version(client, old_template, old_config)
+        if no_start:
+            print("  --no-start specified, skipping start.")
+        else:
+            client.wait_for_task(client.start(), label="Start")
 
-    upid = client.create(old_template, config)
-    client.wait_for_task(upid, label="Create")
-    client.apply_firewall(firewall)
+    print(f"\nRollback complete. Container {cfg.vmid} restored.")
 
-    if was_running and not no_start:
-        upid = client.start()
-        client.wait_for_task(upid, label="Start")
-    elif no_start:
-        print("  --no-start specified, skipping start.")
 
-    print(f"Rollback complete. Container {cfg.vmid} restored.")
+class Rollback(Upgrade):
+    """An upgrade to the old image, but with the config and environment saved back then."""
+
+    def __init__(self, client: PVEClient, cfg: DeployConfig, old_template: str, old_config: dict,
+                 no_start: bool):
+        super().__init__(client, cfg, old_template)
+        self.old_config = old_config
+        self.start_new = self.was_running and not no_start
+
+    def _create(self):
+        _create_old_version(self.client, self.ostemplate, self.old_config)
+
+
+def _create_old_version(client: PVEClient, old_template: str, old_config: dict):
+    client.wait_for_task(client.create(old_template, old_config), label="Create")
+    client.reapply_post_create_config(old_config)

@@ -88,11 +88,10 @@ class Container:
         self.write_yaml(image, **settings)
         return self.pve_oci("apply", "containers.yml")
 
-    def cancel_apply(self, image: str, once: str, **settings) -> int:
-        """Start `apply` and cancel it like a CI job, with SIGTERM, once it prints `once`."""
-        self.write_yaml(image, **settings)
-        process = subprocess.Popen(["pve-oci", "apply", "containers.yml"], cwd=self.directory, env=self.env,
-                                   text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    def cancel(self, *args: str, once: str) -> int:
+        """Start pve-oci and cancel it like a CI job, with SIGTERM, once it prints `once`."""
+        process = subprocess.Popen(["pve-oci", *args], cwd=self.directory, env=self.env, text=True,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         cancelled = False
         for line in process.stdout:
             print(line, end="")
@@ -108,6 +107,14 @@ class Container:
                       "--reference", image, "--filename", f"rollback-{self.vmid}")
         [template] = [volid for volid in self.node.files("vztmpl") if f"rollback-{self.vmid}" in volid]
         return template
+
+    def save_config(self) -> str:
+        """Save the config like an upgrade does, for `rollback`. Returns the file."""
+        (self.directory / "saved.json").write_text(json.dumps(self.config()))
+        return "saved.json"
+
+    def set_notes(self, notes: str):
+        self.node.run("pvesh", "set", f"/nodes/{self.node.name}/lxc/{self.vmid}/config", "--description", notes)
 
     # -- Checking, as root on the node --------------------------------------
 

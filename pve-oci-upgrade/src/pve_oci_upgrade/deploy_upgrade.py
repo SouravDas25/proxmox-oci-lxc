@@ -10,11 +10,13 @@ from .health import wait_until_healthy
 
 def deploy_upgrade(client: PVEClient, cfg: DeployConfig, ostemplate: str):
     """Upgrade an existing container to a new OCI image."""
+    print(f"\n[2] Container {cfg.vmid} exists — upgrading ...")
     Upgrade(client, cfg, ostemplate).run()
+    print(f"\nDone. Container {cfg.vmid} upgraded to {cfg.image}")
 
 
 class Upgrade:
-    """One upgrade of an existing container.
+    """One upgrade of an existing container. A rollback works the same way, see rollback.py.
 
     The rule it follows: a failed upgrade leaves the old version running.
 
@@ -32,12 +34,12 @@ class Upgrade:
         self.config = client.get_config()
         self.firewall = client.get_firewall()
         self.was_running = client.is_running()
+        self.start_new = self.was_running
         self.backup_volid: str | None = None
         self.old_container_removed = False
         self.new_container_requested = False
 
     def run(self):
-        print(f"\n[2] Container {self.cfg.vmid} exists — upgrading ...")
         if self.config.get("lock"):
             raise RuntimeError(
                 f"Container {self.cfg.vmid} is locked ({self.config['lock']}), another task is "
@@ -49,11 +51,10 @@ class Upgrade:
         try:
             self._replace()
         except BaseException as error:  # also Ctrl-C and SIGTERM: never leave it half done
-            print(f"\n  ERROR during upgrade: {error or type(error).__name__}")
+            print(f"\n  ERROR: {error or type(error).__name__}")
             self._recover()
             raise
         self._clean_up()
-        print(f"\nDone. Container {self.cfg.vmid} upgraded to {self.cfg.image}")
 
     def _save_config(self):
         path = Path(f"pve-ct-{self.cfg.vmid}-config-backup.json")
@@ -70,55 +71,58 @@ class Upgrade:
             self.client.wait_for_task(upid, label="Backup", timeout=self.cfg.backup_timeout)
         except BaseException:  # also Ctrl-C and SIGTERM
             if self.client.unfinished_task:
-                print("  Not upgrading. Proxmox finishes the backup by itself; the container is "
+                print("  Stopping here. Proxmox finishes the backup by itself; the container is "
                       "locked until then.")
             raise
         self.backup_volid = self.client.backup_from_task(upid, storage)
         if not self.backup_volid:
             raise RuntimeError(
                 "The backup finished but could not be found on the storage. "
-                "Not upgrading without it; nothing was changed.")
+                "Not going on without it; nothing was changed.")
         print(f"  Backup saved: {self.backup_volid}")
 
     def _replace(self):
         client, cfg = self.client, self.cfg
 
-        print(f"\n[4] Replacing the container with the new image ...")
+        print(f"\n[4] Replacing the container ...")
         if self.was_running:
             client.wait_for_task(client.stop(), label="Stop")
         self.old_container_removed = True  # from the request on: it may be half gone
         client.wait_for_task(client.destroy(purge=cfg.purge_on_upgrade), label="Destroy")
         self.new_container_requested = True
-        client.wait_for_task(client.create(self.ostemplate, self.config), label="Create")
-        client.reapply_post_create_config(self.config)
-        client.apply_env()
+        self._create()
         client.apply_firewall(self.firewall)
 
-        if self.was_running:
-            print(f"\n[5] Starting the new version ...")
+        if self.start_new:
+            print(f"\n[5] Starting the container ...")
             client.wait_for_task(client.start(), label="Start")
             wait_until_healthy(client, cfg)
 
+    def _create(self):
+        """Create the new container, with its environment."""
+        self.client.wait_for_task(self.client.create(self.ostemplate, self.config), label="Create")
+        self.client.apply_env(self.config)
+
     def _recover(self):
-        """Put the old container back into the state it was in before the upgrade."""
+        """Put the old container back into the state it was in before."""
         client, cfg = self.client, self.cfg
         try:
             client.wait_for_unfinished_task(timeout=cfg.backup_timeout)
             if self.old_container_removed:
-                print(f"  Restoring the old container from {self.backup_volid} ...")
+                print(f"  Restoring container {cfg.vmid} from {self.backup_volid} ...")
                 if self.new_container_requested and client.container_exists():
                     # Removed first: its firewall must not stay behind, and Proxmox refuses
                     # to restore a backup over a container other than the one it is from.
                     if client.is_running():
-                        client.wait_for_task(client.stop(), label="Stop (new version)")
-                    client.wait_for_task(client.destroy(), label="Destroy (new version)")
+                        client.wait_for_task(client.stop(), label="Stop (failed version)")
+                    client.wait_for_task(client.destroy(), label="Destroy (failed version)")
                 upid = client.restore_backup(self.backup_volid, storage=self._rootfs_storage())
                 client.wait_for_task(upid, label="Restore", timeout=cfg.backup_timeout)
                 client.reapply_post_create_config(self.config)
                 self._report_lost_options()
             if self.was_running and not client.is_running():
-                client.wait_for_task(client.start(), label="Start (old version)")
-            print(f"  The old version is back. Its backup is kept: {self.backup_volid}")
+                client.wait_for_task(client.start(), label="Start (as before)")
+            print(f"  Container {cfg.vmid} is back as it was. Its backup is kept: {self.backup_volid}")
         except BaseException as error:
             print(f"\n  RECOVERY FAILED: {error or type(error).__name__}")
             print(f"  Container {cfg.vmid} needs attention. Its backup is kept: {self.backup_volid}")
@@ -135,7 +139,7 @@ class Upgrade:
                 if [key, value] not in restored and not key.startswith("lxc.environment")]
         if lost:
             print("  NOTE: Proxmox could not restore these options. The next upgrade sets them again.")
-            print(f"  If the old version needs them, add them to /etc/pve/lxc/{self.cfg.vmid}.conf "
+            print(f"  If the container needs them, add them to /etc/pve/lxc/{self.cfg.vmid}.conf "
                   f"and restart it:")
             for line in lost:
                 print(f"    {line}")
@@ -147,8 +151,9 @@ class Upgrade:
         print(f"\n[6] Cleaning up ...")
         if not self.cfg.purge_on_upgrade:
             self.client.cleanup_old_rootfs(self.config)
-        if self.was_running:
+        if self.start_new:
             self.client.delete_backup(self.backup_volid)
         else:
-            print(f"  NOTE: container {self.cfg.vmid} was stopped before the upgrade, so it was left stopped")
-            print(f"  and the new version has never run. Its backup is kept: {self.backup_volid}")
+            reason = "you used --no-start" if self.was_running else "it was stopped before"
+            print(f"  NOTE: container {self.cfg.vmid} was not started, because {reason}. This version has")
+            print(f"  not been tried yet, so the backup of the one before is kept: {self.backup_volid}")
