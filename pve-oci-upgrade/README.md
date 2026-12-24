@@ -129,7 +129,8 @@ Creates containers that don't exist, upgrades those that do.
 pve-oci validate containers.yml
 ```
 
-Check YAML syntax and schema without deploying.
+Check YAML syntax and schema without deploying. `apply` and `destroy -f` do the same check first, and
+stop before anything happens if there is a mistake, such as an unknown key.
 
 ### Destroy all
 
@@ -151,7 +152,10 @@ pve-oci destroy -f containers.yml --purge
 | `storage` | — | Template storage |
 | `rootfs_storage` | — | Container rootfs storage |
 | `backup_storage` | `storage` | Storage for the backup before an upgrade |
-| `net` | — | List of network configs |
+| `net` | — | List of network configs, for a new container. See [Network and DNS server](#network-and-dns-server) |
+| `nameserver` | — | DNS server, or several separated by spaces, if the container has none yet |
+| `searchdomain` | — | DNS search domain, the same way |
+| `keep_ip` | false | On an upgrade, turn the IP from DHCP into a fixed one |
 | `mp` | — | List of mount points |
 | `privileged` | false | Run as privileged container |
 | `purge_on_upgrade` | false | Purge volumes on upgrade |
@@ -165,6 +169,36 @@ Top-level `defaults` section applies to all containers unless overridden.
 Optional `auth` section can set `profile`, `host`, and `node`.
 
 See `examples/containers.yml` for a full example.
+
+### Network and DNS server
+
+```yaml
+containers:
+  - vmid: 100
+    image: docker.io/library/nginx:latest
+    net:
+      - name=eth0,bridge=vmbr0,ip=dhcp
+    nameserver: 192.168.1.53
+    searchdomain: home.lan
+    keep_ip: true
+```
+
+**An upgrade keeps the network and the DNS server that the container has at that moment**, also if
+you set them by hand. If the YAML file has another value, the tool says so. To change it, change it on
+the container. Only if the container has no `nameserver` or `searchdomain`, it gets the one from the
+YAML file. A rollback keeps them as well.
+
+**A DNS server needs a fixed IP.** With `ip=dhcp`, the DHCP client that Proxmox runs for OCI containers
+replaces it with the one from your DHCP server. The tool warns about that. There are two ways out:
+
+- `keep_ip: true`. The first deploy gets any IP from DHCP, and the next one makes that IP fixed. The
+  DNS server works from then on. Reserve the IP in your DHCP server, or take it out of its range.
+  Otherwise another device can get the same one.
+- Let your DHCP server hand out the DNS server that you want.
+
+`keep_ip` is for IPv4. It needs a running container, and takes the gateway that the node uses on the
+same bridge. If that one doesn't fit, for example in a VLAN, the container stays on DHCP and the tool
+says so. Set the fixed IP by hand in that case.
 
 ### Firewall
 
@@ -231,7 +265,8 @@ On upgrade, the tool:
 1. Saves the existing config to `pve-ct-<vmid>-config-backup.json`
 2. Creates a vzdump backup **while the old version is still running**
 3. Stops and removes the old container
-4. Recreates it with the new image and the saved config, environment and firewall included
+4. Recreates it with the new image and the settings it had right before, environment, network and
+   firewall included
 5. Starts it, and checks that it stays up and passes the health check, if there is one
 6. Deletes the backup
 
@@ -344,8 +379,8 @@ again first.
 
 A rollback works like an upgrade: it backs up the current version, replaces it with the old one,
 and checks that the old one stays up. The environment is restored as it was before that upgrade,
-except for variables that you changed by hand since then: those stay as they are now. **If anything
-fails, the current version is put back**, within the same
+except for variables that you changed by hand since then: those stay as they are now, and so do the
+network and the DNS server. **If anything fails, the current version is put back**, within the same
 [limits](#upgrade-to-a-new-version-same-command), and the command exits with an error.
 
 The backup goes to the storage of `--template`. If that one can't hold backups, name another with
@@ -385,6 +420,9 @@ the tool prints the `rm /etc/pve/lxc/<vmid>.conf` command to run on the node.
 | `--cores` | 1 | CPU cores |
 | `--rootfs-size` | 8 | Root disk size in GB |
 | `--net0` | — | Network config |
+| `--nameserver` | — | DNS server, if the container has none yet |
+| `--searchdomain` | — | DNS search domain, if the container has none yet |
+| `--keep-ip` | false | On an upgrade, turn the IP from DHCP into a fixed one |
 | `--mp0..mp2` | — | Mount points for persistent data |
 | `--privileged` | false | Run as privileged container |
 | `--no-start` | false | Don't auto-start after create |

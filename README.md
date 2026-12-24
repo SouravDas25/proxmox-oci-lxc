@@ -106,6 +106,8 @@ containers:
     purge_on_upgrade: false
     net:
       - name=eth0,bridge=vmbr0,ip=dhcp
+    nameserver: 192.168.1.53  # DNS server, if the container has none yet
+    keep_ip: true             # Upgrades turn the IP from DHCP into a fixed one
     mp:
       - /mnt/data,mp=/data
     environment:

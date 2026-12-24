@@ -45,6 +45,8 @@ containers:
     hostname: cache1
     net:
       - name=eth0,bridge=vmbr0,ip=dhcp
+    nameserver: 192.168.1.53  # DNS server, if the container has none yet; needs a fixed IP
+    keep_ip: true             # the next upgrade turns the IP from DHCP into a fixed one
 
   - vmid: 102
     image: docker.io/library/postgres:16

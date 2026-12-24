@@ -13,6 +13,7 @@ from .deploy import deploy
 from .destroy import destroy_container
 from .generate import generate_yaml, manifest_to_yaml
 from .manifest import AuthConfig, DeploymentManifest, load_manifest
+from .network import dns_errors
 from .rollback import rollback
 from .validate import validate_manifest
 
@@ -126,6 +127,9 @@ def _generate(args):
 
 
 def _deploy(args):
+    errors = dns_errors(args.nameserver, args.searchdomain)
+    if errors:
+        sys.exit(f"Error: {'; '.join(errors)}")
     deploy(DeployConfig(
         **_resolve_auth(args),
         vmid=args.vmid,
@@ -145,6 +149,9 @@ def _deploy(args):
         cores=args.cores,
         rootfs_size=args.rootfs_size,
         net=_numbered(args, "net", 2),
+        nameserver=args.nameserver,
+        searchdomain=args.searchdomain,
+        keep_ip=args.keep_ip,
         mp=_numbered(args, "mp", 3),
         start_after_create=not args.no_start,
         unprivileged=not args.privileged,
@@ -231,6 +238,10 @@ def parse_args():
                     help="URL that must answer after an upgrade; if it doesn't, the old version is restored")
     dp.add_argument("--health-timeout", type=int, default=DeployConfig.health_timeout,
                     help="Seconds to wait for --health-check (default: %(default)s)")
+    dp.add_argument("--nameserver", help="DNS server, unless the container already has one")
+    dp.add_argument("--searchdomain", help="DNS search domain, unless the container already has one")
+    dp.add_argument("--keep-ip", action="store_true",
+                    help="On an upgrade, turn the IP that the container got from DHCP into a fixed one")
     # Create-specific options (only used for fresh deploys)
     dp.add_argument("--hostname", help="Container hostname (defaults to image name)")
     dp.add_argument("--memory", type=int, default=512, help="Memory in MB (default: 512)")

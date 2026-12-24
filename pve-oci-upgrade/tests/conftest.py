@@ -89,18 +89,22 @@ class Container:
         self.write_yaml(image, **settings)
         return self.pve_oci("apply", "containers.yml")
 
-    def cancel(self, *args: str, once: str) -> int:
-        """Start pve-oci and cancel it like a CI job, with SIGTERM, once it prints `once`."""
+    def interrupt(self, *args: str, once: str, action) -> int:
+        """Start pve-oci, and call action(process) once it prints `once`. Returns its exit status."""
         process = subprocess.Popen(["pve-oci", *args], cwd=self.directory, env=self.env, text=True,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        cancelled = False
+        done = False
         for line in process.stdout:
             print(line, end="")
-            if once in line and not cancelled:
-                process.send_signal(signal.SIGTERM)
-                cancelled = True
-        assert cancelled, f"'{once}' was never printed"
+            if once in line and not done:
+                action(process)
+                done = True
+        assert done, f"'{once}' was never printed"
         return process.wait(timeout=60)
+
+    def cancel(self, *args: str, once: str) -> int:
+        """Cancel pve-oci like a CI job, with SIGTERM."""
+        return self.interrupt(*args, once=once, action=lambda process: process.send_signal(signal.SIGTERM))
 
     def pull(self, image: str) -> str:
         """Pull an image for `rollback`, as the README asks for. Returns the template."""
@@ -114,8 +118,13 @@ class Container:
         (self.directory / "saved.json").write_text(json.dumps(self.config()))
         return "saved.json"
 
-    def set_notes(self, notes: str):
-        self.node.run("pvesh", "set", f"/nodes/{self.node.name}/lxc/{self.vmid}/config", "--description", notes)
+    def change(self, **settings: str):
+        """Change settings like someone does in the web interface."""
+        options = [argument for name, value in settings.items() for argument in (f"--{name}", value)]
+        self.node.run("pvesh", "set", f"/nodes/{self.node.name}/lxc/{self.vmid}/config", *options)
+
+    def fix_ip(self, ip: str):
+        self.change(net0=self.config()["net0"].replace("ip=dhcp", f"ip={ip},gw=10.0.2.2"))
 
     def change_env(self, **changes: str | None):
         """Change variables like someone does in the web interface. None removes a variable."""
@@ -151,6 +160,18 @@ class Container:
         """The environment that the container's main process was really started with."""
         entries = self.exec("cat", "/proc/1/environ").split("\0")
         return dict(entry.split("=", 1) for entry in entries if "=" in entry)
+
+    def ip(self) -> str:
+        """The address that the container really has, like "10.0.2.15/24"."""
+        [eth0] = [i for i in self.node.get(f"lxc/{self.vmid}/interfaces") if i["name"] == "eth0"]
+        [ip] = [ip for ip in eth0["ip-addresses"] if ip["ip-address-type"] == "inet"]
+        return f"{ip['ip-address']}/{ip['prefix']}"
+
+    def dns(self) -> dict[str, list[str]]:
+        """The DNS settings that the container really uses."""
+        lines = [line.split() for line in self.exec("cat", "/etc/resolv.conf").splitlines()]
+        return {name: [value for line in lines if line[:1] == [name] for value in line[1:]]
+                for name in ("nameserver", "search")}
 
     def firewall(self) -> dict:
         options = self.node.get(f"lxc/{self.vmid}/firewall/options")

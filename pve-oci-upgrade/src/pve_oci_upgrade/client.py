@@ -1,6 +1,5 @@
 """Proxmox VE API client wrapper for OCI container operations."""
 
-import re
 import time
 
 from proxmoxer import ProxmoxAPI
@@ -11,6 +10,7 @@ from .environment import (
     Environment, container_env, environment_for_deploy, environment_for_rollback, format_env,
     parse_env, read_record, write_record)
 from .firewall import FirewallMixin
+from .network import NET_KEY, NetworkMixin
 from .storage import StorageMixin
 from .backup import BackupMixin
 from .tasks import TaskMixin
@@ -24,7 +24,7 @@ def connect(host: str, token_id: str, token_secret: str, verify_ssl: bool) -> Pr
                       verify_ssl=verify_ssl, timeout=30)
 
 
-class PVEClient(StorageMixin, BackupMixin, FirewallMixin, TaskMixin, TemplateMixin):
+class PVEClient(StorageMixin, BackupMixin, FirewallMixin, NetworkMixin, TaskMixin, TemplateMixin):
     """Thin wrapper around proxmoxer for OCI deploy/upgrade workflow."""
 
     SKIP_KEYS = {"digest", "lxc", "status"}
@@ -132,6 +132,7 @@ class PVEClient(StorageMixin, BackupMixin, FirewallMixin, TaskMixin, TemplateMix
             "memory": self.cfg.memory, "swap": self.cfg.swap, "cores": self.cfg.cores,
             "rootfs": f"{self.cfg.rootfs_storage}:{self.cfg.rootfs_size}",
             "unprivileged": int(self.cfg.unprivileged),
+            **self.dns_from_manifest(),
         }
         if self.cfg.hostname:
             params["hostname"] = self.cfg.hostname
@@ -199,7 +200,7 @@ class PVEClient(StorageMixin, BackupMixin, FirewallMixin, TaskMixin, TemplateMix
         for k, v in config.items():
             if k in skip:
                 continue
-            params[k] = self._net_param(v) if re.fullmatch(r"net\d+", k) else v
+            params[k] = self._net_param(v) if NET_KEY.fullmatch(k) else v
         params.pop("ostype", None)
         rootfs = params.get("rootfs", "")
         if rootfs:

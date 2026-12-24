@@ -27,6 +27,7 @@ class DeployConfig:
     backup_mode: str = "snapshot"
     health_check: str | None = None  # URL that must answer after an upgrade
     health_timeout: int = 300
+    keep_ip: bool = False  # on an upgrade, turn the IP from DHCP into a fixed one
     # Create-specific defaults (used only for fresh deploys)
     hostname: str | None = None
     memory: int = 512
@@ -34,6 +35,8 @@ class DeployConfig:
     cores: int = 1
     rootfs_size: str = "8"
     net: dict[str, str] = field(default_factory=dict)
+    nameserver: str | None = None  # also set on an upgrade, if the container has none
+    searchdomain: str | None = None  # the same
     mp: dict[str, str] = field(default_factory=dict)
     start_after_create: bool = True
     unprivileged: bool = True
