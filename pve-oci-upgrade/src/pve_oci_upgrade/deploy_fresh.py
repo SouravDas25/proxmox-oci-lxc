@@ -16,6 +16,7 @@ def deploy_fresh(client: PVEClient, cfg: DeployConfig, ostemplate: str):
     try:
         client.apply_env()
         client.apply_firewall()
+        client.warn_if_dhcp_sets_dns()
     except Exception:
         print(f"  Container {cfg.vmid} was created but not started. Before you try again, remove it "
               f"with 'pve-oci destroy --vmid {cfg.vmid}'.")

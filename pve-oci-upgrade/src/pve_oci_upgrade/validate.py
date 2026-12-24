@@ -5,6 +5,7 @@ from __future__ import annotations
 from .config import BACKUP_MODES
 from .firewall import ACTIONS, OPTIONS, RULE_KEYS, RULE_TYPES
 from .manifest import DeploymentManifest
+from .network import dns_errors
 
 
 def validate_manifest(manifest: DeploymentManifest) -> list[str]:
@@ -12,7 +13,7 @@ def validate_manifest(manifest: DeploymentManifest) -> list[str]:
 
     Returns an empty list if valid.
     """
-    errors = []
+    errors = list(manifest.unknown_keys)
 
     # Check each container
     seen_vmids: dict[int, int] = {}
@@ -41,6 +42,7 @@ def validate_manifest(manifest: DeploymentManifest) -> list[str]:
             errors.append(
                 f"Container at index {i}: 'health_check' must be an http(s) URL, got '{c.health_check}'")
 
+        errors.extend(f"Container at index {i}: {e}" for e in dns_errors(c.nameserver, c.searchdomain))
         if c.firewall:
             errors.extend(f"Container at index {i}: {e}" for e in _firewall_errors(c.firewall))
 

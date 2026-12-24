@@ -14,6 +14,7 @@ OLD = f"{REGISTRY}/httpd:2.4.65-alpine"
 NEW = f"{REGISTRY}/httpd:2.4.66-alpine"
 CANNOT_RUN = f"{REGISTRY}/hello-world:latest"  # exits right after its start
 
+DNS_SERVER = "192.0.2.53"  # not the one from DHCP; nothing has to answer there
 ENVIRONMENT = {"GREETING": "hello world", "MODE": "test"}
 RECORD = "<!-- pve-oci, for the next upgrade:"  # in the notes: where each variable came from
 FIREWALL = {
@@ -64,12 +65,15 @@ def test_upgrade(container, forward):
     settings = {"net": ["name=eth0,bridge=vmbr0,ip=10.0.2.50/24,gw=10.0.2.2"], "firewall": FIREWALL}
     assert container.apply(OLD, environment=ENVIRONMENT, **settings).returncode == 0
     container.exec("touch", "/marker")
-    container.set_notes("Ask Kim before a restart.\n\n" + container.config()["description"])
+    container.change(description="Ask Kim before a restart.\n\n" + container.config()["description"])
     before = container.state()
 
-    result = container.apply(NEW, health_check=forward("10.0.2.50"), health_timeout=60, **settings)
+    result = container.apply(NEW, health_check=forward("10.0.2.50"), health_timeout=60,
+                             nameserver=DNS_SERVER, searchdomain="example.test", **settings)
 
     assert result.returncode == 0
+    assert "may have no effect" not in result.stdout
+    assert container.dns() == {"nameserver": [DNS_SERVER], "search": ["example.test"]}  # new in the YAML file
     assert "Health check passed" in result.stdout
     assert container.is_running()
     assert container.version() == "2.4.66"
@@ -114,9 +118,82 @@ def test_upgrade_keeps_an_image_variable_that_was_changed(container):
     assert container.process_env()["HTTPD_VERSION"] == "mine"
 
 
+def test_overridden_image_variable_persists(container):
+    """Deploy an image, give one of its variables another value by hand, and deploy again."""
+    assert container.apply(OLD).returncode == 0
+    assert container.process_env()["HTTPD_VERSION"] == "2.4.65"  # what the image says
+    container.change_env(HTTPD_VERSION="mine", ADDED="mine too")
+
+    for image, version in ((OLD, "2.4.65"), (NEW, "2.4.66"), (NEW, "2.4.66")):
+        assert container.apply(image).returncode == 0
+        assert container.version() == version
+        mine = {"HTTPD_VERSION": "mine", "ADDED": "mine too"}
+        assert container.process_env().items() >= mine.items()  # what the application gets
+        assert {"HTTPD_VERSION=mine", "ADDED=mine too"} <= set(container.config()["env"].split("\0"))
+
+
+def test_ip_from_dhcp_becomes_fixed(container):
+    """With keep_ip any address is fine for the first deploy, and it is the same from then on."""
+    settings = {"keep_ip": True, "nameserver": DNS_SERVER}
+    result = container.apply(OLD, **settings)
+    assert result.returncode == 0
+    ip, net = container.ip(), container.config()["net0"]
+    assert "ip=dhcp" in net
+    assert "nameserver may have no effect" in result.stdout
+    assert DNS_SERVER not in container.dns()["nameserver"]  # if it is, that warning is out of date
+
+    for image, version in ((NEW, "2.4.66"), (OLD, "2.4.65")):
+        result = container.apply(image, **settings)
+        assert result.returncode == 0
+        assert container.version() == version
+        assert container.ip() == ip
+        assert set(container.config()["net0"].split(",")) == {*net.replace("ip=dhcp", f"ip={ip}").split(","),
+                                                              "gw=10.0.2.2"}
+        assert container.dns()["nameserver"] == [DNS_SERVER]
+        assert "may have no effect" not in result.stdout
+        assert "kept, although" not in result.stdout  # "ip=dhcp" in the YAML file is no contradiction
+    assert "It works" in container.node.run("curl", "-s", "-m", "10", f"http://{ip.split('/')[0]}/")
+
+
+def test_upgrade_keeps_dns_server_and_ip_that_were_set_by_hand(deployed):
+    """Also if the YAML file says otherwise."""
+    deployed.change(nameserver=DNS_SERVER, searchdomain="by-hand.test")
+    deployed.fix_ip("10.0.2.60/24")
+    net = deployed.config()["net0"]
+
+    result = deployed.apply(NEW, nameserver="192.0.2.99", searchdomain="yaml.test")
+
+    assert result.returncode == 0
+    assert deployed.version() == "2.4.66"
+    assert "another value: nameserver, searchdomain, net0 (ip)" in result.stdout
+    assert deployed.config()["net0"] == net
+    assert deployed.ip() == "10.0.2.60/24"
+    assert deployed.dns() == {"nameserver": [DNS_SERVER], "search": ["by-hand.test"]}
+
+
+def test_upgrade_keeps_what_is_changed_while_it_runs(deployed):
+    """The backup can take minutes. The file is edited, because Proxmox locks the settings for that time."""
+    deployed.write_yaml(NEW, environment=ENVIRONMENT, firewall=FIREWALL)
+    status = deployed.interrupt("apply", "containers.yml", once="Creating backup",
+                                action=lambda _: deployed.add_config_line(f"nameserver: {DNS_SERVER}"))
+    assert status == 0
+    assert deployed.version() == "2.4.66"
+    assert deployed.config()["nameserver"] == DNS_SERVER
+
+
+def test_mistakes_in_the_yaml_file(container):
+    """They are reported before anything happens, and all of them at once."""
+    result = container.apply(OLD, nameservr=DNS_SERVER, nameserver="pihole", searchdomain="not a_domain")
+    assert result.returncode != 0
+    assert "unknown key 'nameservr'" in result.stdout
+    assert "'nameserver' must be one or more IP addresses" in result.stdout
+    assert "'searchdomain' must be one or more domains" in result.stdout
+    assert not container.exists()
+
+
 def test_upgrade_of_a_container_without_a_record(deployed):
     """As deployed by an older pve-oci: nobody knows who set a variable, so all are kept."""
-    deployed.set_notes("no record here")
+    deployed.change(description="no record here")
     result = deployed.apply(NEW)
     assert result.returncode == 0
     assert deployed.version() == "2.4.66"
@@ -175,8 +252,11 @@ def test_upgrade_without_a_place_for_the_backup(deployed):
 
 def test_upgrade_of_a_stopped_container(deployed):
     deployed.node.run("pct", "stop", str(deployed.vmid))
-    assert deployed.apply(NEW).returncode == 0
+    result = deployed.apply(NEW, keep_ip=True)
+    assert result.returncode == 0
     assert not deployed.is_running()
+    assert "net0 stays on DHCP" in result.stdout  # a stopped container has no address to keep
+    assert "ip=dhcp" in deployed.config()["net0"]
     assert len(deployed.backups()) == 1  # the new version has never run
     deployed.node.run("pct", "start", str(deployed.vmid))
     assert deployed.version() == "2.4.66"
@@ -202,6 +282,8 @@ def test_rollback(deployed):
 def test_rollback_keeps_what_was_changed_since_the_upgrade(deployed):
     assert deployed.apply(NEW).returncode == 0
     deployed.change_env(MODE="by hand", ADDED="by hand", GREETING=None)
+    deployed.change(nameserver=DNS_SERVER)
+    deployed.fix_ip("10.0.2.61/24")
 
     result = deployed.pve_oci("rollback", "--vmid", str(deployed.vmid), "--template", deployed.pull(OLD),
                               "--backup-file", f"pve-ct-{deployed.vmid}-config-backup.json")
@@ -211,6 +293,8 @@ def test_rollback_keeps_what_was_changed_since_the_upgrade(deployed):
     environment = deployed.process_env()
     assert environment.items() >= {"MODE": "by hand", "ADDED": "by hand", "HTTPD_VERSION": "2.4.65"}.items()
     assert "GREETING" not in environment
+    assert deployed.ip() == "10.0.2.61/24"
+    assert deployed.dns()["nameserver"] == [DNS_SERVER]
 
 
 def test_rollback_without_its_template(deployed):
@@ -258,12 +342,14 @@ def test_firewall_blocks_traffic(container, datacenter_firewall):
 
 
 def test_generate(deployed):
+    deployed.change(nameserver=DNS_SERVER, searchdomain="example.test")
     result = deployed.pve_oci("generate", "-o", "generated.yml", "--vmid", str(deployed.vmid))
     assert result.returncode == 0
     assert deployed.pve_oci("validate", "generated.yml").returncode == 0
     [generated] = yaml.safe_load((deployed.directory / "generated.yml").read_text())["containers"]
     assert generated["vmid"] == deployed.vmid
     assert generated["memory"] == 128
+    assert (generated["nameserver"], generated["searchdomain"]) == (DNS_SERVER, "example.test")
     assert generated["firewall"]["options"]["policy_in"] == "DROP"
     assert len(generated["firewall"]["rules"]) == 2
 

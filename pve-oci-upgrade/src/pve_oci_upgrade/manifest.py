@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Any
 
 import yaml
@@ -33,6 +33,9 @@ class ContainerSpec:
     rootfs_storage: str | None = None
     backup_storage: str | None = None
     net: list[str] = field(default_factory=list)
+    nameserver: str | None = None
+    searchdomain: str | None = None
+    keep_ip: bool = False
     mp: list[str] = field(default_factory=list)
     privileged: bool = False
     purge_on_upgrade: bool = False
@@ -49,6 +52,11 @@ class DeploymentManifest:
     auth: AuthConfig
     defaults: dict[str, Any]
     containers: list[ContainerSpec]
+    unknown_keys: list[str] = field(default_factory=list)  # as error messages
+
+
+def _unknown_keys(where: str, given: dict, known: list[str]) -> list[str]:
+    return [f"{where}: unknown key '{key}'. Valid keys: {', '.join(known)}" for key in given if key not in known]
 
 
 def load_manifest(path: str) -> DeploymentManifest:
@@ -78,19 +86,27 @@ def load_manifest(path: str) -> DeploymentManifest:
     defaults = raw.get("defaults") or {}
     raw_containers = raw.get("containers") or []
 
+    container_keys = [f.name for f in fields(ContainerSpec)]
+    unknown_keys = [
+        *_unknown_keys("Top level", raw, ["auth", "defaults", "containers"]),
+        *_unknown_keys("auth", auth_raw, [f.name for f in fields(AuthConfig)]),
+        *_unknown_keys("defaults", defaults, container_keys),
+    ]
+
     if not raw_containers:
         print(f"Warning: {path} has no containers defined.")
-        return DeploymentManifest(auth=auth, defaults=defaults, containers=[])
+        return DeploymentManifest(auth=auth, defaults=defaults, containers=[], unknown_keys=unknown_keys)
 
     containers = []
     for i, c in enumerate(raw_containers):
         if not isinstance(c, dict):
             sys.exit(f"Error: container at index {i} is not a mapping.")
+        unknown_keys += _unknown_keys(f"Container at index {i}", c, container_keys)
         # Merge defaults under container values
         merged = {**defaults, **c}
         containers.append(ContainerSpec(
-            vmid=merged["vmid"],
-            image=merged["image"],
+            vmid=merged.get("vmid"),  # validate_manifest() reports it if it is missing
+            image=merged.get("image"),
             hostname=merged.get("hostname"),
             memory=int(merged.get("memory", 512)),
             swap=int(merged.get("swap", 256)),
@@ -100,6 +116,9 @@ def load_manifest(path: str) -> DeploymentManifest:
             rootfs_storage=merged.get("rootfs_storage"),
             backup_storage=merged.get("backup_storage"),
             net=merged.get("net") or [],
+            nameserver=merged.get("nameserver"),
+            searchdomain=merged.get("searchdomain"),
+            keep_ip=bool(merged.get("keep_ip", False)),
             mp=merged.get("mp") or [],
             privileged=bool(merged.get("privileged", False)),
             purge_on_upgrade=bool(merged.get("purge_on_upgrade", False)),
@@ -110,7 +129,7 @@ def load_manifest(path: str) -> DeploymentManifest:
             firewall=merged.get("firewall"),
         ))
 
-    return DeploymentManifest(auth=auth, defaults=defaults, containers=containers)
+    return DeploymentManifest(auth=auth, defaults=defaults, containers=containers, unknown_keys=unknown_keys)
 
 
 def env_dict_to_proxmox(env: dict[str, str]) -> str:
@@ -155,6 +174,9 @@ def container_spec_to_deploy_config(
         cores=spec.cores,
         rootfs_size=spec.rootfs_size,
         net=net,
+        nameserver=spec.nameserver,
+        searchdomain=spec.searchdomain,
+        keep_ip=spec.keep_ip,
         mp=mp,
         unprivileged=not spec.privileged,
         purge_on_upgrade=spec.purge_on_upgrade,

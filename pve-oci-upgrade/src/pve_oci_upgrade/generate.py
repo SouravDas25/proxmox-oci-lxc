@@ -59,6 +59,8 @@ def extract_container_spec(config: dict, vmid: int) -> ContainerSpec:
         rootfs_size=rootfs_size,
         rootfs_storage=rootfs_storage,
         net=net,
+        nameserver=config.get("nameserver"),
+        searchdomain=config.get("searchdomain"),
         mp=mp,
         privileged=not bool(int(config.get("unprivileged", 1))),
         environment=environment,
@@ -121,6 +123,10 @@ def manifest_to_yaml(manifest: DeploymentManifest) -> str:
             entry["rootfs_storage"] = spec.rootfs_storage
         if spec.net:
             entry["net"] = spec.net
+        if spec.nameserver:
+            entry["nameserver"] = spec.nameserver
+        if spec.searchdomain:
+            entry["searchdomain"] = spec.searchdomain
         if spec.mp:
             entry["mp"] = spec.mp
         if spec.privileged:

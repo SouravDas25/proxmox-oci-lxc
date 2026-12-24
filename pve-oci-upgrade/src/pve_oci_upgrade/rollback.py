@@ -7,6 +7,7 @@ from pathlib import Path
 from .client import PVEClient
 from .config import DeployConfig
 from .deploy_upgrade import Upgrade
+from .network import with_network_of
 
 
 def rollback(cfg: DeployConfig, backup_file: str, old_template: str, no_start: bool = False):
@@ -41,7 +42,8 @@ def rollback(cfg: DeployConfig, backup_file: str, old_template: str, no_start: b
 class Rollback(Upgrade):
     """An upgrade to the old image, but with the config and environment saved back then.
 
-    Only variables that were changed by hand since then stay as they are now.
+    Only the network, the DNS server, and variables that were changed by hand since then stay as
+    they are now.
     """
 
     def __init__(self, client: PVEClient, cfg: DeployConfig, old_template: str, old_config: dict,
@@ -55,5 +57,6 @@ class Rollback(Upgrade):
 
 
 def _create_old_version(client: PVEClient, old_template: str, old_config: dict, current_config: dict):
-    client.wait_for_task(client.create(old_template, old_config), label="Create")
+    config = with_network_of(current_config, old_config)
+    client.wait_for_task(client.create(old_template, config), label="Create")
     client.restore_env(old_config, current_config)

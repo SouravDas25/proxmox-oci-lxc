@@ -35,6 +35,7 @@ class Upgrade:
         self.config = client.get_config()
         self.firewall = client.get_firewall()
         self.was_running = client.is_running()
+        self.ips = client.get_ips() if cfg.keep_ip and self.was_running else {}
         self.start_new = self.was_running
         self.backup_volid: str | None = None
         self.old_container_removed = False
@@ -88,11 +89,15 @@ class Upgrade:
         print(f"\n[4] Replacing the container ...")
         if self.was_running:
             client.stop()
+        # Read again: somebody may have changed something while the backup was running.
+        self.config = client.get_config()
+        self.firewall = client.get_firewall()
         self.old_container_removed = True  # from the request on: it may be half gone
         client.wait_for_task(client.destroy(purge=cfg.purge_on_upgrade), label="Destroy")
         self.new_container_requested = True
         self._create()
         client.apply_firewall(self.firewall)
+        client.warn_if_dhcp_sets_dns()
 
         if self.start_new:
             print(f"\n[5] Starting the container ...")
@@ -101,7 +106,8 @@ class Upgrade:
 
     def _create(self):
         """Create the new container, with its environment."""
-        self.client.wait_for_task(self.client.create(self.ostemplate, self.config), label="Create")
+        config = self.client.config_for_upgrade(self.config, self.ips)
+        self.client.wait_for_task(self.client.create(self.ostemplate, config), label="Create")
         self.client.apply_env(self.config)
 
     def _recover(self):
