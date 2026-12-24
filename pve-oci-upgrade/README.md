@@ -160,7 +160,7 @@ pve-oci destroy -f containers.yml --purge
 | `privileged` | false | Run as privileged container |
 | `purge_on_upgrade` | false | Purge volumes on upgrade |
 | `backup_mode` | snapshot | Pre-upgrade backup: `snapshot` (keeps running) or `stop` |
-| `health_check` | — | URL that must answer after an upgrade |
+| `health_check` | — | URL that must answer after an upgrade; `localhost` is the container, see [Health check](#health-check) |
 | `health_timeout` | 300 | Seconds to wait for `health_check` |
 | `environment` | — | Key-value environment variables, see [Environment variables of a container](#environment-variables-of-a-container) |
 | `firewall` | — | [Firewall](#firewall) options and rules |
@@ -298,9 +298,14 @@ the tool a URL to check the application itself:
 containers:
   - vmid: 100
     image: docker.io/library/nginx:latest
-    health_check: http://web1.lan/
+    health_check: http://localhost/
     health_timeout: 120
 ```
+
+`localhost` in the URL is the container, not the machine that runs the tool: the tool asks Proxmox
+for the container's IP address and sends the request there. So the YAML file needs no address, and
+DHCP works as well. The tool must be able to reach that address, and the application has to listen on
+it, not only on `127.0.0.1` inside the container. Any other URL is requested as it is.
 
 If the URL doesn't answer with a 2xx or 3xx status in time, the old version is restored. Allow
 enough time for a slow first start, and keep in mind that the restore covers the container only:
@@ -431,7 +436,7 @@ the tool prints the `rm /etc/pve/lxc/<vmid>.conf` command to run on the node.
 | `--poll-timeout` | 300 | Seconds to wait for each ordinary step (also on `apply`) |
 | `--backup-timeout` | 1800 | Seconds to wait for the backup, or for restoring it (also on `apply`) |
 | `--backup-mode` | snapshot | Pre-upgrade backup: `snapshot` (keeps running) or `stop` |
-| `--health-check` | — | URL that must answer after an upgrade |
+| `--health-check` | — | URL that must answer after an upgrade; `localhost` is the container |
 | `--health-timeout` | 300 | Seconds to wait for `--health-check` |
 | `--profile` | default | Credentials profile to use |
 
