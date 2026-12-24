@@ -213,6 +213,18 @@ def test_upgrade_fails_its_health_check(deployed):
     assert_put_back(deployed, before)
 
 
+def test_health_check_on_localhost_asks_the_container(container):
+    """Only the container's address is checked: its network can't be reached from here."""
+    net = ["name=eth0,bridge=vmbr0,ip=10.0.2.52/24,gw=10.0.2.2"]
+    assert container.apply(OLD, net=net).returncode == 0
+
+    result = container.apply(NEW, net=net, health_check="http://localhost:8080/status?full=1", health_timeout=15)
+
+    assert result.returncode != 0
+    assert "from http://10.0.2.52:8080/status?full=1" in result.stdout
+    assert container.version() == "2.4.65"
+
+
 def test_upgrade_to_an_image_that_cannot_run(deployed):
     before = deployed.state()
     assert deployed.apply(CANNOT_RUN).returncode != 0

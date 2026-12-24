@@ -235,7 +235,8 @@ def parse_args():
     _add_timeout_args(dp)
     _add_backup_mode_arg(dp)
     dp.add_argument("--health-check", default=None, metavar="URL",
-                    help="URL that must answer after an upgrade; if it doesn't, the old version is restored")
+                    help="URL that must answer after an upgrade; if it doesn't, the old version is restored. "
+                         "localhost is the container")
     dp.add_argument("--health-timeout", type=int, default=DeployConfig.health_timeout,
                     help="Seconds to wait for --health-check (default: %(default)s)")
     dp.add_argument("--nameserver", help="DNS server, unless the container already has one")
