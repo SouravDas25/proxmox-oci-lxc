@@ -163,8 +163,9 @@ class Container:
 
     def ip(self) -> str:
         """The address that the container really has, like "10.0.2.15/24"."""
-        [ip] = [i["inet"] for i in self.node.get(f"lxc/{self.vmid}/interfaces") if i["name"] == "eth0"]
-        return ip
+        [eth0] = [i for i in self.node.get(f"lxc/{self.vmid}/interfaces") if i["name"] == "eth0"]
+        [ip] = [ip for ip in eth0["ip-addresses"] if ip["ip-address-type"] == "inet"]
+        return f"{ip['ip-address']}/{ip['prefix']}"
 
     def dns(self) -> dict[str, list[str]]:
         """The DNS settings that the container really uses."""

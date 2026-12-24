@@ -81,7 +81,9 @@ class NetworkMixin:
     def get_ips(self) -> dict[str, str]:
         """The IPv4 address of each interface of a running container: {"eth0": "10.0.0.5/24"}."""
         interfaces = self.api.nodes(self.node).lxc(self.cfg.vmid).interfaces.get() or []
-        return {interface["name"]: interface["inet"] for interface in interfaces if interface.get("inet")}
+        return {interface["name"]: f"{ip['ip-address']}/{ip['prefix']}"
+                for interface in interfaces for ip in interface["ip-addresses"]
+                if ip["ip-address-type"] == "inet"}
 
     def config_for_upgrade(self, old_config: dict, ips: dict[str, str]) -> dict:
         """The config for the container that replaces the one with `old_config` and `ips`."""
